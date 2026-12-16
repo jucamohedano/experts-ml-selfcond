@@ -45,6 +45,14 @@ LAYER_ARCHITECTURES = {
 }
 
 
+# Thesis names of the sub-layer types, used on figures.
+SUBLAYER_NAMES = {
+    "mlp.gate_proj": "Gate", "mlp.up_proj": "Up", "mlp.down_proj": "Down", "self_attn.q_proj": "Query",
+    "self_attn.k_proj": "Key", "self_attn.v_proj": "Value", "self_attn.o_proj": "Attention output",
+    "mlp.c_fc": "Expansion", "mlp.c_proj": "Contraction", "attn.c_attn": "Query, key and value",
+    "attn.c_proj": "Attention output",
+}
+
 def build_layer_mapping_from_layers(unique_layers: pd.DataFrame, architecture: str) -> pd.DataFrame:
     """Turn a DataFrame with a single 'layer' column of raw layer strings into the standard (layer, layer_idx, layer_name) mapping for the given architecture."""
     spec = LAYER_ARCHITECTURES[architecture]

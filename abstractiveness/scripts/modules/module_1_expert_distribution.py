@@ -25,7 +25,7 @@ from modules.shared_layer_distribution_measures import (gearys_c, build_layer_pr
 from modules.shared_expert_set_measures import pair_similarity_vector, category_alignment_metrics
 from core.analysis_scopes import (axis_variants, scope_section_dir, scope_summary_row, to_block_axis,
                                   sublayer_expert_counts)
-from core.expert_data_loading import expert_counts_with_metadata
+from core.expert_data_loading import SUBLAYER_NAMES, expert_counts_with_metadata
 from core.correlation_reporting import panel_rho_columns, panel_detail, regression_row, score_column
 from utils.plotting import (_plot_bar_with_leaders, apply_rotated_leader_labels, fig_width_for,
                             plot_comparison_violin, build_category_color_map, set_title, set_suptitle,
@@ -773,6 +773,7 @@ def _summarize_shape(concept_entropy_df: pd.DataFrame, category_entropy_df: pd.D
 
 
 CATEGORY_SHAPE_DRAWS = 200
+CATEGORY_RANK_TEST_DRAWS = 100_000
 
 
 def _shape_of(profiles: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -794,47 +795,116 @@ def label_percentile(label_value: float, member_values) -> float:
     return float(below / len(member_values))
 
 
+def _finite_mean(values) -> float:
+    """Mean of the finite values, NaN when there are none."""
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    return float(values.mean()) if len(values) else np.nan
+
+
+def _row_means(matrix: np.ndarray) -> np.ndarray:
+    """Mean of the finite entries of every row, NaN for a row without any."""
+    finite = np.isfinite(matrix)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(finite, matrix, 0.0).sum(axis=1) / finite.sum(axis=1)
+
+
+def exceedance_matrix(values) -> np.ndarray:
+    """1 where the row value exceeds the column value, 0.5 on a tie, NaN on the diagonal or an undefined value."""
+    values = np.asarray(values, dtype=float)
+    with np.errstate(invalid="ignore"):
+        difference = values[:, None] - values[None, :]
+    matrix = np.where(difference > 0, 1.0, np.where(difference < 0, 0.0, 0.5))
+    matrix[~np.isfinite(difference)] = np.nan
+    np.fill_diagonal(matrix, np.nan)
+    return matrix
+
+
+def pairwise_matched_exceedance(count_rows: np.ndarray, bits: np.ndarray, geary: np.ndarray, rng,
+                                n_draws: int = CATEGORY_SHAPE_DRAWS) -> tuple[np.ndarray, np.ndarray]:
+    """Entropy and Geary's C exceedance matrices, every pair compared at the smaller of its two expert counts."""
+    totals = count_rows.sum(axis=1)
+    k = len(count_rows)
+    matched = {"bits": np.full((k, k), np.nan), "geary": np.full((k, k), np.nan)}
+    for i in range(k):
+        for j in range(i + 1, k):
+            small, large = (i, j) if totals[i] <= totals[j] else (j, i)
+            n = int(totals[small])
+            if totals[large] == n:
+                large_bits, large_geary = bits[large], geary[large]
+            else:
+                draw_bits, draw_geary = _shape_of(rng.multivariate_hypergeometric(count_rows[large], n, size=n_draws) / n)
+                large_bits, large_geary = draw_bits.mean(), _finite_mean(draw_geary)
+            for name, values, large_value in (("bits", bits, large_bits), ("geary", geary, large_geary)):
+                if np.isfinite(large_value) and np.isfinite(values[small]):
+                    exceeds = 1.0 if large_value > values[small] else 0.5 if large_value == values[small] else 0.0
+                    matched[name][large, small], matched[name][small, large] = exceeds, 1.0 - exceeds
+    return matched["bits"], matched["geary"]
+
+
+def category_rank_test(percentiles, null_percentiles: list, rng,
+                       n_draws: int = CATEGORY_RANK_TEST_DRAWS) -> dict:
+    """Mean percentile rank of the labels against the means drawn when any concept of each category stands in for its label."""
+    percentiles = np.asarray(percentiles, dtype=float)
+    keep = np.isfinite(percentiles)
+    pools = [np.asarray(pool)[np.isfinite(pool)] for pool, kept in zip(null_percentiles, keep) if kept]
+    observed = percentiles[keep]
+    if not len(observed):
+        return {"n_categories": 0, "n_above_half": 0, "mean_percentile": np.nan, "null_low": np.nan,
+                "null_high": np.nan, "p_value": np.nan}
+    draws = np.mean([rng.choice(pool, n_draws) for pool in pools], axis=0)
+    mean = float(observed.mean())
+    upper = (1 + (draws >= mean - 1e-12).sum()) / (n_draws + 1)
+    lower = (1 + (draws <= mean + 1e-12).sum()) / (n_draws + 1)
+    low, high = np.quantile(draws, [0.025, 0.975])
+    return {"n_categories": len(observed), "n_above_half": int((observed > 0.5).sum()), "mean_percentile": mean,
+            "null_low": float(low), "null_high": float(high), "p_value": float(min(1.0, 2 * min(upper, lower)))}
+
+
 def category_shape_summary(axis_df: pd.DataFrame, concept_metadata: pd.DataFrame,
-                           n_draws: int = CATEGORY_SHAPE_DRAWS, seed: int = 0) -> tuple[pd.DataFrame, dict]:
-    """Per category, members' normalised entropy and Geary's C against the label's, raw and at the label's expert count."""
+                           n_draws: int = CATEGORY_SHAPE_DRAWS, seed: int = 0,
+                           test_draws: int = CATEGORY_RANK_TEST_DRAWS) -> tuple[pd.DataFrame, dict, pd.DataFrame]:
+    """Per category, the label's normalised entropy and Geary's C against its members', directly and with every pair
+    at its smaller expert count, plus the mean-rank test over the categories."""
     counts, probabilities = build_layer_probability_matrix(axis_df)
     log_bins = np.log2(counts.shape[1])
     rng = np.random.default_rng(seed)
     category_of = concept_metadata.set_index("concept")["category"]
     present = counts.index[counts.sum(axis=1) > 0]
     rows, members_by_category = [], {}
+    nulls = {(name, comparison): [] for name in ("entropy_norm", "gearys_c") for comparison in ("direct", "matched")}
     for category in sorted(concept_metadata["category"].dropna().unique()):
         members = [c for c in present if category_of.get(c) == category]
         if category not in present or len(members) < 2:
             continue
-        label_n = int(counts.loc[category].sum())
-        member_bits, member_geary = _shape_of(probabilities.loc[members].to_numpy(dtype=float))
-        label_bits, label_geary = _shape_of(probabilities.loc[[category]].to_numpy(dtype=float))
-        matched_bits, matched_geary = [], []
-        for member in members:
-            member_counts = counts.loc[member].to_numpy(dtype=np.int64)
-            if member_counts.sum() < label_n:
-                continue
-            bits, geary = _shape_of(rng.multivariate_hypergeometric(member_counts, label_n, size=n_draws) / label_n)
-            matched_bits.append(bits.mean())
-            matched_geary.append(np.nanmean(geary))
-        members_by_category[category] = (member_bits / log_bins, member_geary)
+        concepts = [category, *members]
+        count_rows = counts.loc[concepts].to_numpy(dtype=np.int64)
+        bits, geary = _shape_of(probabilities.loc[concepts].to_numpy(dtype=float))
+        matched_bits, matched_geary = pairwise_matched_exceedance(count_rows, bits, geary, rng, n_draws)
+        members_by_category[category] = (bits[1:] / log_bins, geary[1:])
+        label_n = int(count_rows[0].sum())
         row = {"category": category, "n_members": len(members), "label_expert_count": label_n,
-               "n_members_matched": len(matched_bits)}
-        for name, values, label_value, matched in (
-                ("entropy_norm", member_bits / log_bins, label_bits[0] / log_bins, np.array(matched_bits) / log_bins),
-                ("gearys_c", member_geary, label_geary[0], np.array(matched_geary))):
+               "n_members_smaller": int((count_rows[1:].sum(axis=1) < label_n).sum())}
+        for name, values, matched in (("entropy_norm", bits / log_bins, matched_bits), ("gearys_c", geary, matched_geary)):
+            direct = exceedance_matrix(values)
             row.update({
-                f"{name}_members_median": float(np.nanmedian(values)),
-                f"{name}_members_q1": float(np.nanpercentile(values, 25)),
-                f"{name}_members_q3": float(np.nanpercentile(values, 75)),
-                f"{name}_label": float(label_value),
-                f"{name}_label_percentile": label_percentile(label_value, values),
-                f"{name}_members_matched_median": float(np.nanmedian(matched)) if len(matched) else np.nan,
-                f"{name}_label_percentile_matched": label_percentile(label_value, matched),
+                f"{name}_members_median": float(np.nanmedian(values[1:])),
+                f"{name}_members_q1": float(np.nanpercentile(values[1:], 25)),
+                f"{name}_members_q3": float(np.nanpercentile(values[1:], 75)),
+                f"{name}_label": float(values[0]),
+                f"{name}_label_percentile": label_percentile(values[0], values[1:]),
+                f"{name}_label_percentile_matched": _finite_mean(matched[0, 1:]),
             })
+            nulls[(name, "direct")].append(_row_means(direct))
+            nulls[(name, "matched")].append(_row_means(matched))
         rows.append(row)
-    return pd.DataFrame(rows), members_by_category
+    summary = pd.DataFrame(rows)
+    tests = pd.DataFrame([
+        {"descriptor": name, "comparison": comparison,
+         **category_rank_test(summary[f"{name}_label_percentile{'_matched' if comparison == 'matched' else ''}"],
+                              pools, rng, test_draws)}
+        for (name, comparison), pools in nulls.items()]) if rows else pd.DataFrame()
+    return summary, members_by_category, tests
 
 
 def plot_category_entropy_gearys(summary: pd.DataFrame, members_by_category: dict, out_path,
@@ -861,8 +931,6 @@ def plot_category_entropy_gearys(summary: pd.DataFrame, members_by_category: dic
             for y, values in zip(positions, member_values):
                 axis.scatter(values, y + jitter.uniform(-0.15, 0.15, len(values)), s=4, color=member_color,
                              edgecolors="none", alpha=0.8, zorder=3)
-            axis.scatter(summary[f"{name}_members_matched_median"], positions, marker="|", s=110, linewidths=1.5,
-                         color=SERIES_COLORS["muted"], zorder=4)
             axis.scatter(summary[f"{name}_label"], positions, marker="D", s=20, color=label_color,
                          edgecolors="white", linewidths=0.5, zorder=5)
             for y, (_, row) in zip(positions, summary.iterrows()):
@@ -881,11 +949,9 @@ def plot_category_entropy_gearys(summary: pd.DataFrame, members_by_category: dic
         axes[0].set_ylim(positions.min() - 0.6, positions.max() + 0.7)
         handles = [Patch(facecolor=member_color, alpha=0.3, edgecolor=DETAIL_COLOR, label="Members"),
                    Line2D([], [], marker="D", linestyle="none", color=label_color, markersize=4.5,
-                          label="Category name"),
-                   Line2D([], [], marker="|", linestyle="none", color=SERIES_COLORS["muted"], markersize=8,
-                          markeredgewidth=1.5, label="Members' median, subsampled to the category name's expert count")]
+                          label="Category name")]
         fig.tight_layout()
-        legend_below(axes, handles, [h.get_label() for h in handles], ncol=3)
+        legend_below(axes, handles, [h.get_label() for h in handles], ncol=2)
         fig.savefig(out_path, dpi=300, bbox_inches="tight")
         plt.close(fig)
 
@@ -902,9 +968,14 @@ def run_distribution_shape(scope, concept_metadata: pd.DataFrame, descriptors: l
         _log_level_comparison("Geary's C", category_df['gearys_c'], concept_df['gearys_c'])
         # plot_category_entropies_bar(category_df, out_dir, suffix)
         log.info("  Generating per-category entropy and Geary's C figure...")
-        shape, members = category_shape_summary(axis_df, concept_metadata)
+        shape, members, rank_tests = category_shape_summary(axis_df, concept_metadata)
         if not shape.empty:
             save_dataframe(shape, out_dir / f"category_entropy_gearys{suffix}.csv")
+            save_dataframe(rank_tests, out_dir / f"category_name_rank_test{suffix}.csv")
+            for _, test in rank_tests.iterrows():
+                log.info(f"  [Stats] Category names, {test['descriptor']} {test['comparison']}: mean percentile "
+                         f"{test['mean_percentile']:.3f} (null 95% {test['null_low']:.3f}-{test['null_high']:.3f}), "
+                         f"p={test['p_value']:.4f}, {test['n_above_half']}/{test['n_categories']} above 0.5")
             plot_category_entropy_gearys(shape, members, out_dir / f"category_entropy_gearys{suffix}.png",
                                          "blocks" if suffix == "_by_block" else "layers")
 
@@ -1022,13 +1093,9 @@ def plot_sublayer_informativeness(result: pd.DataFrame, dist_dir) -> None:
 SUMMARY_COLUMNS = ["sublayer", "group", "concept_share_pct", "concept_experts", "label_share_pct", "label_experts",
                    "roc_auc", "mean_depth_norm", "mean_entropy_norm"]
 GROUP_COLORS = {"MLP": SERIES_COLORS["secondary"], "attention": SERIES_COLORS["primary"]}
-GROUP_NAMES = {"MLP": "Feed-forward", "attention": "Attention"}
-SUBLAYER_NAMES = {
-    "mlp.gate_proj": "Gate", "mlp.up_proj": "Up", "mlp.down_proj": "Down", "self_attn.q_proj": "Query",
-    "self_attn.k_proj": "Key", "self_attn.v_proj": "Value", "self_attn.o_proj": "Attention output",
-    "mlp.c_fc": "Expansion", "mlp.c_proj": "Contraction", "attn.c_attn": "Query, key and value",
-    "attn.c_proj": "Attention output",
-}
+GROUP_NAMES = {"MLP": "Feed-forward projections", "attention": "Attention projections"}
+PROJECTION_NAMES = {**SUBLAYER_NAMES, "self_attn.o_proj": "Output", "attn.c_proj": "Output",
+                    "attn.c_attn": "Query, key, and value"}
 
 
 def write_sublayer_summary(result: pd.DataFrame, dist_dir) -> pd.DataFrame:
@@ -1065,10 +1132,10 @@ def plot_sublayer_auc_vs_share(summary: pd.DataFrame, dist_dir) -> None:
         ax.set_ylim(min(0.45, points["roc_auc"].min() - 0.03), 1.0)
         ax.set_xlabel("Proportion of the members' expert units (%)")
         ax.set_ylabel("AUC of category membership")
-        ax.legend(title="Sub-layer type", loc="lower right")
+        ax.legend(loc="lower right")
         fig.tight_layout()
         label_points(ax, points["concept_share_pct"], points["roc_auc"],
-                     [SUBLAYER_NAMES.get(s, s) for s in points["sublayer"]], fontsize=NOTE_SIZE + 1, color=DETAIL_COLOR)
+                     [PROJECTION_NAMES.get(s, s) for s in points["sublayer"]], fontsize=NOTE_SIZE + 1, color=DETAIL_COLOR)
         fig.savefig(dist_dir / "sublayer_auc_vs_share.png", dpi=300, bbox_inches="tight")
         plt.close(fig)
 
@@ -1097,17 +1164,22 @@ SECTION_SUMMARY_LABELS = {
 
 
 def execute_module_1_expert_distribution(scope, concept_metadata: pd.DataFrame, module_dir,
-                                         per_concept: bool = True) -> dict:
-    """Run every section on one scope, returns {section: sublayer_comparison row}."""
+                                         per_concept: bool = True, sections=None) -> dict:
+    """Run every section on one scope, or only those in sections, returns {section: sublayer_comparison row}."""
     def out(section):
         return scope_section_dir(module_dir, scope, SECTION_DIRS[section])
+
+    def runs(section):
+        return sections is None or section in sections
 
     merged_meta = expert_counts_with_metadata(scope.expert_df, concept_metadata)
     descriptors = layer_descriptors_by_axis(scope, concept_metadata)
     rows = {}
     # Each section line can be commented out alone.
-    rows["1.1"] = run_layer_distribution(scope, concept_metadata, merged_meta, descriptors, out("1.1"), per_concept)
-    rows["1.2"] = run_distribution_shape(scope, concept_metadata, descriptors, out("1.2"))
-    if scope.is_whole_model:
+    if runs("1.1"):
+        rows["1.1"] = run_layer_distribution(scope, concept_metadata, merged_meta, descriptors, out("1.1"), per_concept)
+    if runs("1.2"):
+        rows["1.2"] = run_distribution_shape(scope, concept_metadata, descriptors, out("1.2"))
+    if scope.is_whole_model and runs("1.3"):
         run_sublayer_informativeness(scope, concept_metadata, out("1.3"))
     return rows
