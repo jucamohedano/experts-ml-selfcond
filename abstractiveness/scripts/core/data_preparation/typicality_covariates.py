@@ -21,6 +21,8 @@ SPAM_SENTINEL = "....."
 SCORE_DECIMALS = 3
 
 
+# Abandoned on 18 November 2026 and not called by the pipeline: typicality stays in the units of its ratings and is
+# analysed only within categories, where this scaling changes no rank and adds nothing.
 def minmax_normalize_by_category(raw_by_category: dict) -> dict:
     """{category: {word: raw}} to {category: {word: 0 to 1}}."""
     normalized = {}
@@ -37,7 +39,7 @@ def minmax_normalize_by_category(raw_by_category: dict) -> dict:
 
 @functools.lru_cache(maxsize=1)
 def load_pairwise_typicality() -> dict:
-    """{category: {word: score}} from the pairwise ratings."""
+    """{category: {word: score}}, each word's mean rating with the other members of its category, from 1 to 7."""
     raw_by_category = {}
     for path in sorted(glob.glob(str(PAIRWISE_DIR / "*_pairwise.csv"))):
         category = pathlib.Path(path).stem.replace("_pairwise", "").lower()
@@ -58,12 +60,12 @@ def load_pairwise_typicality() -> dict:
             word: float(np.mean(values)) for word, values in partner_means.items()
         }
 
-    return minmax_normalize_by_category(raw_by_category)
+    return raw_by_category
 
 
 @functools.lru_cache(maxsize=1)
 def load_spam_typicality() -> dict:
-    """{category: {word: score}} from the spatial arrangement trials."""
+    """{category: {word: score}}, minus each word's mean distance to the other items of its arrangements."""
     spam = pd.read_csv(SPAM_FILE)
     stimulus_columns = [column for column in spam.columns if column.startswith("Stim")]
 
@@ -88,7 +90,7 @@ def load_spam_typicality() -> dict:
             word: -float(np.mean(values)) for word, values in word_distances.items()
         }
 
-    return minmax_normalize_by_category(raw_by_category)
+    return raw_by_category
 
 
 def typicality_columns(word: str, category) -> dict:

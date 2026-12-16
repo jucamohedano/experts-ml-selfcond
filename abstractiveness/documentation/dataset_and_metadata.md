@@ -86,18 +86,18 @@ Pair counts are exactly $\binom{n}{2}$ for each category's membership, so the fi
 
 **Sanity checks on the loaded ratings.** Verified by inspection rather than assumed. Mean ratings span 1.09 to 6.61. The highest are `gloves`/`mittens` at 6.61 and `educator`/`teacher` at 6.60, and the lowest are `chess`/`running` at 1.09 and `boxing`/`fishing` at 1.13. The scale is oriented the way the docstring claims.
 
-**Noise ceiling.** `human_noise_ceiling(n_splits=200, seed=0)` estimates, per category, the largest correlation any model could achieve against these ratings. Subjects are split at random into halves, each half is averaged per pair, the two pair vectors are correlated by Spearman over the pairs both halves cover (splits with 10 or fewer overlapping pairs are discarded), and the mean over 200 splits is corrected from half-sample to full-sample reliability by Spearman-Brown, $\rho_{\text{full}} = 2\rho_{\text{half}} / (1 + \rho_{\text{half}})$.
+**Noise ceiling.** `human_split_half_reliability(n_splits=200, seed=0)` estimates, per category, the reliability $R$ of the mean ratings. Subjects are split at random into halves, each half is averaged per pair, the two pair vectors are correlated by Spearman over the pairs both halves cover (splits with 10 or fewer overlapping pairs are discarded), and the mean over 200 splits is corrected from half-sample to full-sample reliability by Spearman-Brown, $R = 2\rho_{\text{half}} / (1 + \rho_{\text{half}})$. $R$ is the correlation two independent groups of raters of this size would reach with each other. A model carries none of the raters' noise, so its correlation with the mean ratings is attenuated once rather than twice, and `human_noise_ceiling` returns the largest correlation any model could achieve, $\sqrt{R}$ (README, *Noise ceiling*). Simulated raters with known true pair means on the real rating design give $R$ of 0.850 to 0.897, while the true means correlate 0.923 to 0.947 with the observed means, the square roots of $R$ (`temp_docs/human_targets_pairwise_vs_spam_2026-11-25/ceiling_simulation.py`). Until 26 November 2026 the ceiling was $R$ itself (`fixes.md`).
 
-| Category | Ceiling |
-|---|---|
-| birds | 0.836 |
-| professions | 0.866 |
-| sports | 0.883 |
-| clothing | 0.893 |
-| furniture | 0.899 |
-| vegetables | 0.909 |
-| fruit | 0.910 |
-| vehicles | 0.935 |
+| Category | Reliability $R$ | Ceiling $\sqrt{R}$ |
+|---|---|---|
+| birds | 0.836 | 0.914 |
+| professions | 0.866 | 0.931 |
+| sports | 0.882 | 0.939 |
+| clothing | 0.893 | 0.945 |
+| furniture | 0.899 | 0.948 |
+| vegetables | 0.909 | 0.953 |
+| fruit | 0.910 | 0.954 |
+| vehicles | 0.935 | 0.967 |
 
 Reporting a raw correlation against these ratings without stating it as a fraction of the ceiling understates the model, because part of the residual is disagreement between the humans themselves rather than model error.
 
@@ -125,25 +125,21 @@ For a category $k$ with members $M_k$, let $r_s(a,b)$ be subject $s$'s rating of
 
 $$\bar{r}(a,b) = \frac{1}{|R_s(a,b)|} \sum_{s \in R_s(a,b)} r_s(a,b),$$
 
-and the raw score of a word is the mean of its row and column in that matrix,
+and the score of a word is the mean of its row and column in that matrix,
 
-$$\tau^{\text{raw}}_k(a) = \frac{1}{|M_k| - 1} \sum_{b \in M_k,\, b \neq a} \bar{r}(a,b).$$
+$$t_k(a) = \frac{1}{|M_k| - 1} \sum_{b \in M_k,\, b \neq a} \bar{r}(a,b).$$
 
 Averaging over subjects **before** averaging over partners is the step that matters, and it matches the paper's own aggregate-matrix construction. It gives every pair equal weight in the word's score, which is necessary precisely because the four half-sampled categories have different numbers of raters per pair, and a naive mean over raw cells would silently weight heavily-rated pairs more.
 
-The raw score is then min-max normalized **within each category**,
+The score stays on the 1 to 7 scale of the ratings and is not rounded, since three decimals would tie two members of one category. Its level also carries how cohesive the category is: averaged over a category's members it equals the category's mean pair rating, 3.08 in vegetables against 2.06 in sports. The column is therefore **compared only within a category**, and every analysis reading it works within categories, module 2 through $\rho_W$ and module 5 through within-category rank scores and its within-category pairwise ranking.
 
-$$\tau_k(a) = \frac{\tau^{\text{raw}}_k(a) - \min_{c \in M_k} \tau^{\text{raw}}_k(c)}{\max_{c \in M_k} \tau^{\text{raw}}_k(c) - \min_{c \in M_k} \tau^{\text{raw}}_k(c)},$$
-
-rounded to three decimals, so 1 is the most typical member of its category and 0 the least. A category whose members all scored identically would give every member 0.5, though that does not occur in this data.
-
-The within-category normalization is the important caveat to carry downstream. The column is **ordinal within a category and not comparable across categories**, because the most typical bird and the most typical profession both score 1.0 regardless of how tightly either category holds together. Any analysis pooling this column across categories is reading a rank, not a level, which is the reason module 5's Study A is formulated as a within-category pairwise ranking rather than a regression on the raw value.
+**Earlier definition.** Until 18 November 2026 the score was min-max normalized within each category and rounded to three decimals, $(t_k(a) - \min_{c \in M_k} t_k(c)) / (\max_{c \in M_k} t_k(c) - \min_{c \in M_k} t_k(c))$, so 1 marked the most typical member of each category and 0 the least. The scaling is increasing within a category and the rounding tied no members, so every within-category rank, and every within-category statistic, is identical under both definitions. It changed only the pooled correlations of sections 2.4 and 2.5, which ranked members across categories and so mixed in the shape of each category's distribution, and those were removed the same day (module 2, section 2.4). `minmax_normalize_by_category` stays in `core/data_preparation/typicality_covariates.py`, marked abandoned and not called, and the metadata before the change is kept as `temp_docs/archive/metadata_Richie_HSJ_before_2026-11-18.json`.
 
 Coverage is 198 of 198 concepts.
 
 ### 5.2 `typicality_HSJ_spam`, the second elicitation
 
-The same family-resemblance logic applied to the arrangement data. For each subject's trial, the Euclidean distance from a word's position to every other item's position in that trial is averaged, then averaged across subjects, which is the row mean of the aggregate SpAM distance matrix. Distance is negated so that closer means more typical, and the result is min-max normalized within category exactly as above. Coverage is 195 of 197, missing `truck` and `van`.
+The same family-resemblance logic applied to the arrangement data. For each subject's trial, the Euclidean distance from a word's position to every other item's position in that trial is averaged, then averaged across subjects, which is the row mean of the aggregate SpAM distance matrix. Distance is negated so that closer means more typical, and the score stays in the units of the arrangement coordinates, min-max normalized within category until 18 November 2026 like the pairwise column. Coverage is 195 of 197, missing `truck` and `van`.
 
 ### 5.3 `typicality`, the THINGS ratings, retired from this dataset
 
@@ -339,8 +335,8 @@ Neither script regenerates sentences, responses or expertise. Changing the stimu
 | `frequency_zipf_openwebtext_lemma` | float | never | OpenWebText Zipf, the GPT-2 exposure proxy, summed by section 6.4 |
 | `frequency_zipf_fineweb_lemma` | float | never | FineWeb sample-10BT Zipf, the Qwen3 exposure proxy, summed by section 6.4 |
 | `category` | string | level 1 | parent category of a level 2 concept |
-| `typicality_HSJ_pairwise` | float in [0, 1] | level 1 | family-resemblance score from the pairwise ratings |
-| `typicality_HSJ_spam` | float in [0, 1] | level 1, and `truck`, `van` | family-resemblance score from the SpAM arrangements |
+| `typicality_HSJ_pairwise` | float, 1 to 7 | level 1 | family-resemblance score from the pairwise ratings, the mean rating with the other members |
+| `typicality_HSJ_spam` | float, negative | level 1, and `truck`, `van` | family-resemblance score from the SpAM arrangements, minus the mean distance to the other items |
 
 A level 1 row and a level 2 row:
 
@@ -360,8 +356,8 @@ A level 1 row and a level 2 row:
     "abstraction_level": 2,
     "frequency": 60242,
     "category": "furniture",
-    "typicality_HSJ_pairwise": 0.707,
-    "typicality_HSJ_spam": 0.229
+    "typicality_HSJ_pairwise": 2.367822966507177,
+    "typicality_HSJ_spam": -963.2223995219482
 }
 ```
 
@@ -391,7 +387,7 @@ The context-only control asks whether the sentence context alone, without the co
 ## 10. Known limitations
 
 - **The typicality target is derived, not measured.** `typicality_HSJ_pairwise` is a family-resemblance proxy computed from similarity ratings, not a typicality rating. It is a defensible and standard operationalization, but any claim about typicality rests on that operationalization rather than on a direct measurement. The THINGS column was the only directly measured typicality in the repository, and it has been retired from this dataset, having covered under half the concepts and none of two categories.
-- **The derived typicality columns are within-category ordinal.** Min-max normalization per category destroys the between-category level. Pooled analyses of this column measure rank agreement, not agreement in degree.
+- **The typicality columns are compared only within a category.** Their level also carries how cohesive the category is, and no pair spanning two categories was ever rated, so no analysis pools them across categories.
 - **The similarity ratings are within-category only.** No pair crossing two categories was ever rated, so the human target can validate the structure the model recovers inside a category and says nothing about the distance between categories.
 - **Frequency carries no sense disambiguation.** Singular and plural are summed where both carry the concept's sense, as section 6.4 sets out, but a corpus count still cannot separate two senses of one spelling, so `squash` carries the sport as well as the vegetable.
 - **The British frequency column is not register matched** to this American stimulus set, by 0.215 Spearman in professions, and is carried as a reference column only.
@@ -421,3 +417,26 @@ HF_HOME=<hf_home> HF_HUB_OFFLINE=1 ../../.venv/bin/python -m core.data_preparati
 which encodes `" " + word` for every entry of `assets/metadata_Richie_HSJ.json`, without special tokens, with the GPT-2 tokenizer (`gpt2`) and the Qwen3-1.7B-Base tokenizer (`Qwen/Qwen3-1.7B-Base`), the leading space giving the form a word takes after another word. The file has one row per concept and architecture, 206 concepts for each of `gpt2` and `qwen3`, with the columns `concept`, `word`, `architecture`, `n_tokens`, `first_token_id`, `first_piece` (the first token decoded, its leading space kept) and `pieces` (every token decoded, joined by `|`). 148 words are a single token in Qwen3-1.7B-Base and 135 in GPT-2, and no word takes more than four. Both senses of squash share one row each, since they share the word.
 
 `core/concept_tokens.py` loads it through `load_concept_tokens(architecture)`, a frame indexed by concept, and returns an empty frame with a warning when the architecture is not given, the file is missing or the architecture is absent from it, in which case module 5 writes no same-token output and leaves `same_first_token` empty. The table is derived data under the git-ignored `assets/` and is rebuilt by the command above. `check_concept_tokens.py` covers the builder on a stub tokenizer, the loader's fallbacks and the known shared first tokens, tuxedo, trolley and tangerine on " t" and penguin, pheasant and pomegranate on " p" in Qwen3-1.7B-Base.
+
+The token counts of the table also explain most of the link between corpus frequency and expert-set size that Chapter 3 reports. On the v3 trees at AP 0.6, Qwen3-1.7B-Base / GPT-2, all eight category names are single tokens in both models, against 71% / 64% of the members, the number of tokens correlates with the expert count at 0.74 / 0.71 and with frequency at -0.74 / -0.76, and frequency against the expert count, -0.68 / -0.45 over the 206 concepts, becomes -0.29 / +0.18 with the number of tokens partialled out. These values are not pipeline outputs, `temp_docs/chapter3_v3_values_2026-11-07/chapter3_values.py` prints them.
+
+## 13. Checking the sentences
+
+The generator's validation (29 October 2026, Roadmap of `CLAUDE.md`) checks the form of every positive sentence: it names the concept word in one of its inflected forms, is one complete sentence of 8 to 40 words, and repeats no sentence already kept. It cannot check three things the prompts ask for, that the word is used in the intended WordNet sense, that a fact is general and true, and that a story narrates an event. `scripts/judge_probing_sentences.py` at the repository root (added 19 November 2026, at the supervisor's request) judges a random sample of the positives on those three things with a separate language model.
+
+- **Sample.** Five facts and five stories per concept, drawn without replacement with seed 0 from the 200 facts (the first 200 positives) and the 200 stories (the last 200) of `assets/..._cot_v3/custom/.intermediate/<key>.json`, 2,060 sentences in all, each with the definition and sense hint its generation prompt carried. `--per-kind` and `--seed` change it.
+- **Judge.** Any endpoint litellm reaches through DSPy (an OpenAI-compatible server, or `anthropic/<model>` with an Anthropic API key), chain of thought, one sentence per call, temperature 0 except for Claude models, which reject a set temperature. Facts are judged on `right_sense`, `general` and `true`, stories on `right_sense` and `story`, each a boolean, with the definitions in the docstrings of `JudgeFact` and `JudgeStory`. The run refuses a model whose name contains the generator's, Qwen3-30B-A3B-Instruct-2507, since a model judging its own sentences shares their blind spots.
+- **Outputs**, in `results/sentence_judgments/`: `sentence_sample.csv` (the sample), `sentence_judgments.csv` (one row per sentence with each verdict, `all_met`, the judge's reasoning and any error), `sentence_judgment_summary.csv` (per kind and category, and over all concepts, the count and percentage meeting each criterion and all of them) and `judge.json` (model, seed, sample size). A rerun judges only the sentences without a verdict, so a failed call is retried and nothing is judged twice.
+
+Usage, from the repository root:
+
+```bash
+python scripts/judge_probing_sentences.py --dry-run          # writes the sample only, no endpoint call
+python scripts/serve_generator_vllm.py --model <judge model> --served-model-name <name>   # on a free GPU, in tmux
+JUDGE_API_KEY=... python scripts/judge_probing_sentences.py --model openai/<name> --base-url http://localhost:8000/v1
+JUDGE_API_KEY=<Anthropic key> python scripts/judge_probing_sentences.py --model anthropic/claude-sonnet-5-5
+```
+
+`tests/check_sentence_judge.py` checks the sample, the signatures, the judging and resuming with a scripted predictor, the summary and the refusal, without an endpoint.
+
+**Run of 20 November 2026.** No API key being available, the sample was judged by Claude Opus 5.5 in a Claude Code session rather than by the script: for each concept the judge read the definition, the sense hint and the ten sampled sentences together and applied the criteria of `JudgeFact` and `JudgeStory`, recording only the failures with a reason in `temp_docs/sentence_judge_2026-11-20/flags.csv`. `assemble.py` there turns them into the script's own files in `results/sentence_judgments_in_session/` (a separate folder, so a later scripted run in `results/sentence_judgments/` does not take these verdicts as done). Of the 2,060 sentences 137 fail a criterion: 99.3% use the intended sense (facts 99.7%, stories 98.8%), 91.7% of facts are general, 97.9% of facts are true and 98.5% of stories narrate an event. The 85 facts that are not general describe one object, person or event (furniture 73% general, vehicles 84.5%), 14 of the 15 sentences in another sense come from ball games (handball 5, baseball 4, squash and volleyball 2, basketball 1, the ball or team handball in place of the game) and the other is a radio dish, and the 22 untrue facts are factual slips (for instance Olympic archery with compound bows, firefighters carrying oxygen, gulls rarely flying inland). Rules applied in the run: a fact tied to a particular object, person, place or occasion is not general, while a standing fact about a region (California artichokes) is, and a story counts when it places a particular instance in a scene, a stative scene included, but not when it states a habit or fact in the generic present. Unlike the script, the session saw a concept's ten sentences at once and kept no per-sentence reasoning for the passes. Chapter 2 and the prompts appendix quote these values.

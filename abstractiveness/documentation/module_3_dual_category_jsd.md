@@ -34,7 +34,7 @@ $$\mathrm{JSD}(P \,\|\, Q) = \tfrac{1}{2} D_{\mathrm{KL}}(P \,\|\, M) + \tfrac{1
 |--------|------|--------|-------------|
 | category | string | $k$ | Category label. |
 | member_count | int | $\lvert M_k \rvert$ | Number of member concepts used in the average distribution. |
-| avg_human_typicality | float | $\bar{t}_k$ | Mean human typicality of the category members. |
+| avg_human_typicality | float | $\bar{t}_k$ | Mean human typicality of the category members holding experts, in rating units since 18 November 2026, so close to the category's mean pair rating, its cohesion. Before that date a mean of min-max scaled values, which reflects the shape of the category's distribution rather than its level. |
 | shannon_entropy_label | float | $H(P)$ | Entropy of the category-label distribution. |
 | jensen_shannon_divergence | float | $\mathrm{JSD}(P \| Q)$ | Divergence between the label distribution and the member-average distribution. |
 | avg_member_diversity_jsd | float | $\bar{D}_k$ (see 3.2) | Mean pairwise divergence among the category's own member concepts (internal diversity). |

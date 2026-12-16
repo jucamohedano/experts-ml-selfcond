@@ -375,8 +375,7 @@ def plot_category_hierarchies(similarity_metrics_df: pd.DataFrame, summary: pd.D
         twin = twin_axis(ax)
         twin.plot(range(n), members["human_typicality"], linestyle="none", marker="D", markersize=5,
                   color=SERIES_COLORS["primary"])
-        twin.set_ylim(-0.05, 1.05)
-        twin.set_ylabel("Human typicality (0 to 1 within the category)")
+        twin.set_ylabel("Human typicality (mean rating, 1 to 7)")
         rho = row["rho_jaccard_human_typicality"]
         detail = (stats_line("Spearman ρ", rho, row["p_jaccard_human_typicality"], int(row["n_with_typicality"]))
                   if np.isfinite(rho) else f"n = {n}")
@@ -831,7 +830,7 @@ def plot_human_vs_expert(frame: pd.DataFrame, test: dict, metric_label: str, out
     subject = subject or f"Expert {metric_label}"
     statistics = _per_group(test)
     with print_style():
-        fig, axes = plt.subplots(2, 4, figsize=(PRINT_WIDTH["full"], 3.8), sharey=True)
+        fig, axes = plt.subplots(2, 4, figsize=(PRINT_WIDTH["full"], 3.0), sharey=True)
         legend = []
         for axis, category in zip(axes.ravel(), sorted(load_human_similarity().category.unique())):
             rho, p, n = statistics.get(category, (np.nan, np.nan, 0))
@@ -841,7 +840,7 @@ def plot_human_vs_expert(frame: pd.DataFrame, test: dict, metric_label: str, out
             pairs = frame[frame.category == category]
             legend = draw_regression(axis, pairs.expert_similarity, pairs.human_rating, size=4, linewidth=1.0) or legend
             set_title(axis, category.capitalize(),
-                      rf"Spearman $\rho_k$ = {rho:.2f}" + (f"\n$p$ = {p:.2g}" if np.isfinite(p) else ""))
+                      rf"$\rho_k$ = {rho:.2f}" + (f", $p$ = {p:.2g}" if np.isfinite(p) else ""))
             axis.xaxis.set_major_locator(MaxNLocator(nbins=6, steps=SCATTER_TICK_STEPS, min_n_ticks=6))
         for axis in axes[-1]:
             axis.set_xlabel(subject)
@@ -965,8 +964,7 @@ def write_pairwise_metric_comparison(profile_contrasts: dict, mean_rho: dict, ou
 TEXT_BASELINE_BARS = {
     "rho_text_human": ("Text similarity $s$", SERIES_COLORS["muted"]),
     "rho_jaccard_human": ("Jaccard index $J$", SERIES_COLORS["primary"]),
-    "partial_rho_jaccard_human_given_text": ("Jaccard index $J$ with text similarity $s$ partialled out",
-                                             SERIES_COLORS["secondary"]),
+    "partial_rho_jaccard_human_given_text": ("$J$ with $s$ partialled out", SERIES_COLORS["secondary"]),
 }
 
 
@@ -995,9 +993,16 @@ def text_baseline_table(concepts, jaccard: np.ndarray, text: np.ndarray, with_ex
                          "partial_p_jaccard_human_given_text": [*partial["p_k"], partial["p"]]})
 
 
-def _category_names(table: pd.DataFrame) -> list:
-    """Category labels of a per-category table, its weighted mean row included."""
-    return ["Weighted\n" r"mean ($\rho_W$)" if c == WEIGHTED_MEAN else c.capitalize() for c in table["category"]]
+def _category_axis(ax, table: pd.DataFrame) -> None:
+    """Category labels of a per-category table, its weighted mean row included, slanted to fit a narrow figure."""
+    ax.set_xticks(np.arange(len(table)))
+    ax.set_xticklabels(["Weighted mean" if c == WEIGHTED_MEAN else c.capitalize() for c in table["category"]],
+                       rotation=30, ha="right", rotation_mode="anchor")
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 5, 10]))
+
+
+# Height of the two bar figures of section 2.3, printed at 0.7 of the text width.
+BAR_FIGURE_HEIGHT = 2.0
 
 
 def plot_text_baseline(table: pd.DataFrame, out_path, ylim: tuple = None) -> None:
@@ -1006,17 +1011,16 @@ def plot_text_baseline(table: pd.DataFrame, out_path, ylim: tuple = None) -> Non
     x = np.arange(len(table))
     width = 0.8 / len(TEXT_BASELINE_BARS)
     with print_style():
-        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["full"], 2.8))
+        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["narrow"], BAR_FIGURE_HEIGHT))
         for offset, (column, (label, color)) in enumerate(TEXT_BASELINE_BARS.items()):
             ax.bar(x + (offset - 1) * width, table[column], width, label=label, color=color)
         ax.axhline(0, color="black", linewidth=0.6)
-        ax.set_xticks(x)
-        ax.set_xticklabels(_category_names(table))
+        _category_axis(ax, table)
         ax.set_ylabel("Spearman's $\\rho_k$ with\nthe similarity ratings")
         if ylim is not None:
             ax.set_ylim(ylim)
         fig.tight_layout()
-        legend_below(ax, *ax.get_legend_handles_labels(), ncol=3)
+        legend_below(ax, *ax.get_legend_handles_labels(), ncol=3, pad=0)
         fig.savefig(out_path, dpi=300, bbox_inches="tight")
         plt.close(fig)
 
@@ -1085,8 +1089,8 @@ def human_similarity_decomposition_table(concepts, jaccard: np.ndarray, text: np
 
 
 DECOMPOSITION_BARS = {
-    "member_part": ("Member contribution", SERIES_COLORS["primary"]),
-    "pair_part": ("Pair-specific contribution", SERIES_COLORS["accent"]),
+    "member_part": ("Member", SERIES_COLORS["primary"]),
+    "pair_part": ("Pair-specific", SERIES_COLORS["accent"]),
 }
 
 
@@ -1096,19 +1100,20 @@ def plot_human_similarity_decomposition(table: pd.DataFrame, out_path, ylim: tup
     x = np.arange(len(table))
     width = 0.8 / len(DECOMPOSITION_BARS)
     with print_style():
-        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["full"], 2.8))
+        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["narrow"], BAR_FIGURE_HEIGHT))
         for offset, (column, (label, color)) in enumerate(DECOMPOSITION_BARS.items()):
             ax.bar(x + (offset - 0.5) * width, table[column], width, label=label, color=color)
-        ax.scatter(x, table["rho"], marker="D", s=20, color=DETAIL_COLOR, edgecolors="white", linewidths=0.6,
-                   zorder=3, label=r"Spearman $\rho_k$, sum of the two contributions")
+        ax.scatter(x, table["rho"], marker="D", s=16, color=DETAIL_COLOR, edgecolors="white", linewidths=0.5,
+                   zorder=3, label=r"Spearman's $\rho_k$, their sum")
         ax.axhline(0, color="black", linewidth=0.6)
-        ax.set_xticks(x)
-        ax.set_xticklabels(_category_names(table))
-        ax.set_ylabel(r"Contribution to Spearman $\rho_k$")
+        _category_axis(ax, table)
+        ax.set_ylabel("Contribution to\n" r"Spearman's $\rho_k$")
         if ylim is not None:
             ax.set_ylim(ylim)
         fig.tight_layout()
-        legend_below(ax, *ax.get_legend_handles_labels(), ncol=3)
+        handles, labels = ax.get_legend_handles_labels()
+        order = sorted(range(len(labels)), key=lambda i: labels[i].startswith("Spearman"))
+        legend_below(ax, [handles[i] for i in order], [labels[i] for i in order], ncol=3, pad=0)
         fig.savefig(out_path, dpi=300, bbox_inches="tight")
         plt.close(fig)
 
@@ -1164,9 +1169,6 @@ TYPICALITY_SUMMARY_LABELS = {
     "n_typicality_concepts": "Concepts with both scores",
     "rho_human_typicality_vs_jaccard": "Within-category ρ, human typicality vs Jaccard",
     "rho_jaccard_vs_cosine_typicality": "Within-category ρ, Jaccard vs cosine typicality",
-    "rho_partial_correlation_jaccard_human_typicality_no_control": "ρ over all members, Jaccard vs human typicality",
-    "rho_partial_correlation_jaccard_human_typicality":
-        "Partial ρ over all members, Jaccard vs human typicality given frequency",
     "rho_partial_correlation_jaccard_human_typicality_within_given_frequency":
         "Within-category partial ρ, Jaccard vs human typicality given frequency",
 }
@@ -1260,8 +1262,8 @@ def compute_layer_typicality(expert_allocation_df: pd.DataFrame, concept_metadat
 
 
 def generate_global_typicality_reports(global_typicality_df: pd.DataFrame, test: dict, typ_dir) -> None:
-    """Per-category bars of human and cosine typicality, and their scatter with the least-squares line and the
-    category's Spearman rho."""
+    """Per-category bars of the ranks of human and cosine typicality, and their scatter with the least-squares line
+    and the category's Spearman rho."""
     statistics = _per_group(test)
     for category in global_typicality_df['category'].unique():
         cat_dir = typ_dir / category
@@ -1271,7 +1273,8 @@ def generate_global_typicality_reports(global_typicality_df: pd.DataFrame, test:
 
         if len(cat_global) > 1:
             cat_global = cat_global.sort_values('human_typicality', ascending=False)
-            melted_typicality_df = cat_global.melt(
+            ranked = cat_global[['human_typicality', 'global_cosine_typicality']].rank().assign(concept=cat_global['concept'])
+            melted_typicality_df = ranked.melt(
                 id_vars=['concept'],
                 value_vars=['human_typicality', 'global_cosine_typicality'],
                 var_name='Metric', value_name='Score'
@@ -1284,7 +1287,7 @@ def generate_global_typicality_reports(global_typicality_df: pd.DataFrame, test:
             _plot_bar_with_leaders(
                 plot_dataframe=melted_typicality_df, x_col='concept', y_col='Score',
                 title=f"{category.capitalize()}, human typicality and cosine typicality",
-                x_label="Concepts, ordered by human typicality", y_label="Typicality (0 to 1)", legend_title="Measure",
+                x_label="Concepts, ordered by human typicality", y_label="Rank within the category (highest most typical)", legend_title="Measure",
                 hue='Metric', palette=[LEVEL_COLORS["Broad Categories"], LEVEL_COLORS["Specific Concepts"]], out_path=cat_dir / f"{category}_typicality_comparison_bar.png",
                 figsize=(fig_width_for(cat_global['concept'].nunique(), 0.55, min_w=14.0), 6), show_x_ticks=True
             )
@@ -1301,7 +1304,7 @@ def generate_global_typicality_reports(global_typicality_df: pd.DataFrame, test:
             if handles:
                 ax.legend(handles=handles, loc="best")
             set_title(ax, f"{category.capitalize()}, human typicality against cosine typicality", detail)
-            ax.set_xlabel("Human typicality")
+            ax.set_xlabel("Human typicality (mean rating, 1 to 7)")
             ax.set_ylabel("Cosine typicality (global prototype)")
             fig.tight_layout()
             fig.savefig(cat_dir / f"{category}_typicality_correlation_scatter.png", dpi=300)
@@ -1442,11 +1445,12 @@ JACCARD_LABEL = "Jaccard with category label"
 
 
 def _partial_correlation_grid(corr_data: pd.DataFrame, corr_dir, n_total_relevant: int, plot_name: str,
-                              file_stem: str, x: tuple, other: tuple) -> list:
+                              file_stem: str, x: tuple, other: tuple, pooled_reference: bool) -> list:
     """x against the Jaccard with its category label as one row of panels ordered by increasing rho with one CSV,
-    Spearman's rho over all members and within categories, each without and given the other measure, on the members
-    holding every value. Returns the correlation_summary rows but that of the within-category panel without control,
-    which the grouped figure reports, x as (column, label) and other as (column, name, label)."""
+    Spearman's rho within categories without and given the other measure, preceded by the rho over all members when
+    pooled_reference, on the members holding every value. Returns the correlation_summary rows but that of the
+    within-category panel without control, which the grouped figure reports, x as (column, label) and other as
+    (column, name, label)."""
     (x_col, x_label), (other_col, other_name, other_label) = x, other
     missing = [column for column in (x_col, "jaccard_pct", other_col, "category") if column not in corr_data.columns]
     if missing:
@@ -1454,9 +1458,8 @@ def _partial_correlation_grid(corr_data: pd.DataFrame, corr_dir, n_total_relevan
         return []
     data = corr_data.dropna(subset=[x_col, "jaccard_pct", other_col, "category"])
     panel = functools.partial(Panel, y_col="jaccard_pct", y_label=JACCARD_LABEL, n_total_relevant=n_total_relevant)
-    panels = [panel(f"{plot_name}_no_control", "no_control", "No control"),
-              panel(plot_name, f"given_{other_name}", f"Given {other_label}", controls=(other_col,)),
-              panel(None, "within", "Within category", within=True),
+    panels = [panel(f"{plot_name}_no_control", "no_control", "No control")] if pooled_reference else []
+    panels += [panel(None, "within", "Within category", within=True),
               panel(f"{plot_name}_within_given_{other_name}", f"within_given_{other_name}",
                     f"Within category, given {other_label}", within=True, controls=(other_col,))]
     if corr_dir is None:
@@ -1468,8 +1471,7 @@ def _partial_correlation_grid(corr_data: pd.DataFrame, corr_dir, n_total_relevan
 
 def plot_human_typicality_partial_correlations(merged_metadata_df: pd.DataFrame, similarity_metrics_df: pd.DataFrame,
                                                concept_metadata: pd.DataFrame, corr_dir, frequency_corpus: str) -> list:
-    """Jaccard against human typicality without control and given the model's corpus frequency, over all members and
-    within categories."""
+    """Jaccard against human typicality within categories, without control and given the model's corpus frequency."""
     corr_data = _concept_parent_frame(merged_metadata_df, similarity_metrics_df)
     if corr_data.empty:
         return []
@@ -1477,13 +1479,14 @@ def plot_human_typicality_partial_correlations(merged_metadata_df: pd.DataFrame,
         corr_data, corr_dir, concept_metadata['category'].notna().sum(),
         "partial_correlation_jaccard_human_typicality", "human_typicality_partial_correlations",
         ("human_typicality", "Human typicality"),
-        (FREQUENCY_CORPORA[frequency_corpus][0], "frequency", _frequency_short_label(frequency_corpus)))
+        (FREQUENCY_CORPORA[frequency_corpus][0], "frequency", _frequency_short_label(frequency_corpus)),
+        pooled_reference=False)
 
 
 def plot_frequency_partial_correlations(merged_metadata_df: pd.DataFrame, similarity_metrics_df: pd.DataFrame,
                                         concept_metadata: pd.DataFrame, corr_dir, frequency_corpus: str) -> list:
-    """Jaccard against the model's corpus frequency without control and given human typicality, over all members and
-    within categories."""
+    """Jaccard against the model's corpus frequency over all members, and within categories without control and given
+    human typicality."""
     corr_data = _concept_parent_frame(merged_metadata_df, similarity_metrics_df)
     if corr_data.empty:
         return []
@@ -1491,7 +1494,7 @@ def plot_frequency_partial_correlations(merged_metadata_df: pd.DataFrame, simila
         corr_data, corr_dir, concept_metadata['category'].notna().sum(),
         "partial_correlation_jaccard_frequency", f"frequency_{frequency_corpus}_partial_correlations",
         (FREQUENCY_CORPORA[frequency_corpus][0], _frequency_short_label(frequency_corpus)),
-        ("human_typicality", "human_typicality", "human typicality"))
+        ("human_typicality", "human_typicality", "human typicality"), pooled_reference=True)
 
 
 def plot_jaccard_vs_cosine_typicality(similarity_metrics_df: pd.DataFrame, global_typicality_df: pd.DataFrame,
@@ -1544,8 +1547,6 @@ FREQUENCY_SUMMARY_LABELS = {
        for y_name, y_label, within in (("expert_count", "expert count", False), ("jaccard", "Jaccard", True),
                                        ("overlap", "overlap", True), ("human_typicality", "human typicality", True))},
     "rho_partial_correlation_jaccard_frequency_no_control": "ρ over all members, Jaccard vs frequency",
-    "rho_partial_correlation_jaccard_frequency":
-        "Partial ρ over all members, Jaccard vs frequency given human typicality",
     "rho_partial_correlation_jaccard_frequency_within_given_human_typicality":
         "Within-category partial ρ, Jaccard vs frequency given human typicality",
 }
@@ -1554,7 +1555,7 @@ FREQUENCY_SUMMARY_LABELS = {
 def run_frequency_correlations(scope, concept_metadata: pd.DataFrame, merged_meta: pd.DataFrame,
                                similarity_metrics_df: pd.DataFrame, out_dir, frequency_corpus: str) -> dict:
     """The model's corpus frequency against expert count, Jaccard, overlap and human typicality, and Jaccard
-    against frequency without control and given human typicality, over all members and within categories."""
+    against frequency over all members, and within categories without control and given human typicality."""
     log.info(f"  [{scope.label}] Generating frequency correlation plots...")
     rows = plot_grouped_correlations(merged_meta, similarity_metrics_df, concept_metadata, out_dir,
                                      [f"frequency_{frequency_corpus}"], frequency_corpus)

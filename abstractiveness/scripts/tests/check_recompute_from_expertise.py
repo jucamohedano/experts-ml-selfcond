@@ -11,7 +11,7 @@ Checks, on the whole model and the block axis wherever depth order matters:
   5. 2.2 the pairwise Jaccard matrix and the category-mean matrix.
   6. 2.3 Spearman rho of Jaccard and of the probing-text TF-IDF against the human ratings, and the partial rho.
   7. 2.4 and 2.5 Spearman's rho of every panel, over all words or, when a variable is defined relative to the
-     category, as the size-weighted mean of the per-category rho, and the six rows of the two partial figures.
+     category, as the size-weighted mean of the per-category rho, and the three rows of the two partial figures.
 
 Usage, from scripts/:
     python tests/check_recompute_from_expertise.py [--config gpt2_richie_hsj_v3] [--ap 0.6]
@@ -267,9 +267,10 @@ def check_correlations(m: Recomputed, failures: list) -> int:
 
     def partials(x: str, other: str) -> dict:
         data, base = frame.dropna(subset=[x, "jaccard_pct", other, "category"]), f"partial_correlation_jaccard_{x}"
-        return {f"{base}_no_control": spearman(data, x, "jaccard_pct"),
-                base: spearman(data, x, "jaccard_pct", (other,)),
-                f"{base}_within_given_{other}": spearman(data, x, "jaccard_pct", (other,), within=True)}
+        rows = {f"{base}_within_given_{other}": spearman(data, x, "jaccard_pct", (other,), within=True)}
+        if x != "human_typicality":
+            rows[f"{base}_no_control"] = spearman(data, x, "jaccard_pct")
+        return rows
 
     expected = {
         "2.4_typicality": grouped("human_typicality", ["expert_count", "jaccard_pct", "overlap_pct", "frequency"])

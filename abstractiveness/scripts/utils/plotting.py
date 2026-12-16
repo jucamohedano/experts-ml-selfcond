@@ -46,7 +46,7 @@ apply_plot_style()
 
 
 # Thesis figures are drawn at their printed width, so these sizes are the printed ones.
-PRINT_WIDTH = {"full": 6.6, "half": 3.25}
+PRINT_WIDTH = {"full": 6.6, "narrow": 4.68, "half": 3.25}
 NOTE_SIZE = 7
 PRINT_RC = {
     "axes.titlesize": 9, "axes.labelsize": 9, "xtick.labelsize": 8, "ytick.labelsize": 8,

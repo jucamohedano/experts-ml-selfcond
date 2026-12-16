@@ -7,14 +7,14 @@ Checks:
      Zipf column and no SUBTLEX-US or Wikipedia column, every panel within categories except frequency against expert
      count, which involves no category-relative variable.
   2. Partial figures: on synthetic data in two categories whose typicality and frequency relate with opposite signs,
-     each figure reports Spearman's rho over all members, the partial given the other measure over all members (the
-     closed form on pooled ranks) and the partial within categories (the size-weighted mean of the closed forms on
-     each category's ranks, one control slope per category), each with a two-sided permutation p and no Pearson
-     column, while its within-category panel without control is the grouped figure's row, the size-weighted mean of
-     the per-category coefficients.
+     each figure reports the partial given the other measure within categories (the size-weighted mean of the closed
+     forms on each category's ranks, one control slope per category), the frequency figure also Spearman's rho over
+     all members without control, each with a two-sided permutation p and no Pearson column, no pooled row involves
+     human typicality, and each within-category panel without control is the grouped figure's row, the size-weighted
+     mean of the per-category coefficients.
   3. Outputs: each partial figure writes exactly one PNG and one CSV, whose rank-score columns reproduce the rho of
-     all four panels as least-squares slopes.
-  4. Section rows: section 2.5 computed without writing reports the corpus-named panels and the three partial rows,
+     all five panels as least-squares slopes, with no pooled column in the typicality CSV.
+  4. Section rows: section 2.5 computed without writing reports the corpus-named panels and the two partial rows,
      every key it reports is labelled, and a metadata without the corpus column is skipped rather than raising.
   5. Loader: expert_counts_with_metadata carries both corpus columns through to module 2.
 
@@ -93,12 +93,12 @@ def partial_rows(meta: pd.DataFrame, sim: pd.DataFrame, corr_dir=None) -> dict:
     """The rows of both partial figures, keyed by plot name."""
     rows = (m2.plot_human_typicality_partial_correlations(meta, sim, meta, corr_dir, "openwebtext")
             + m2.plot_frequency_partial_correlations(meta, sim, meta, corr_dir, "openwebtext"))
-    assert len(rows) == 6, f"two figures of three rows each, got {len(rows)} rows"
+    assert len(rows) == 3, f"one typicality row and two frequency rows, got {len(rows)} rows"
     return {row["plot_name"]: row for row in rows}
 
 
 def check_partials() -> str:
-    """The rows equal the pooled and per-category closed forms, the within panel being the grouped figure's row."""
+    """The rows equal their closed forms, no pooled row involves typicality, the within panel is the grouped row."""
     meta, sim = synthetic()
     joined = meta.merge(sim, on=["concept", "category"])
     rows = partial_rows(meta, sim)
@@ -107,12 +107,10 @@ def check_partials() -> str:
     floor = 1 / (PERMUTATIONS + 1)
     for name, (x, other, other_name, grouped_name) in GRIDS.items():
         base = f"partial_correlation_jaccard_{name}"
-        expected = {
-            f"{base}_no_control": ("pooled", "", spearmanr(joined[x], joined["jaccard_pct"]).statistic),
-            base: ("pooled", other, closed_form(joined[x], joined["jaccard_pct"], joined[other])),
-            f"{base}_within_given_{other_name}": ("within category", other, within_mean(
-                joined, lambda group: closed_form(group[x], group["jaccard_pct"], group[other]))),
-        }
+        expected = {f"{base}_within_given_{other_name}": ("within category", other, within_mean(
+            joined, lambda group: closed_form(group[x], group["jaccard_pct"], group[other])))}
+        if name == "frequency":
+            expected[f"{base}_no_control"] = ("pooled", "", spearmanr(joined[x], joined["jaccard_pct"]).statistic)
         for plot_name, (ranks, controls, value) in expected.items():
             row = rows[plot_name]
             assert abs(row["spearman_rho"] - value) < 1e-9, f"{plot_name}: rho {row['spearman_rho']:.6f}, {value:.6f}"
@@ -123,10 +121,12 @@ def check_partials() -> str:
         value = within_mean(joined, lambda group: spearmanr(group[x], group["jaccard_pct"]).statistic)
         assert abs(within["spearman_rho"] - value) < 1e-9, f"{grouped_name}: {within['spearman_rho']:.6f}, {value:.6f}"
         assert within["ranks"] == "within category", f"{grouped_name}: ranks {within['ranks']}"
-    common = rows["partial_correlation_jaccard_human_typicality"]["spearman_rho"]
+    pooled = [name for name, row in rows.items() if row["ranks"] == "pooled"
+              and "human_typicality" in (row["x_variable"], row["y_variable"], row["controlling_for"])]
+    assert not pooled, f"pooled rows involving typicality {pooled}"
     per_category = rows["partial_correlation_jaccard_human_typicality_within_given_frequency"]["spearman_rho"]
-    return (f"partials: Jaccard-typicality given frequency {common:.3f} over all members, {per_category:.3f} within "
-            f"categories, every row equal to its closed form")
+    return (f"partials: Jaccard-typicality given frequency {per_category:.3f} within categories, no pooled row "
+            f"involves typicality, every row equal to its closed form")
 
 
 def check_outputs() -> str:
@@ -142,26 +142,29 @@ def check_outputs() -> str:
         tables = {name: pd.read_csv(pathlib.Path(folder) / f"{stem}.csv") for name, stem in stems.items()}
     for name, (x, _, other_name, _) in GRIDS.items():
         base = f"partial_correlation_jaccard_{name}"
-        expected = {"no_control": rows[f"{base}_no_control"]["spearman_rho"],
-                    f"given_{other_name}": rows[base]["spearman_rho"],
-                    "within": within_mean(joined, lambda group: spearmanr(group[x], group["jaccard_pct"]).statistic),
+        expected = {"within": within_mean(joined, lambda group: spearmanr(group[x], group["jaccard_pct"]).statistic),
                     f"within_given_{other_name}": rows[f"{base}_within_given_{other_name}"]["spearman_rho"]}
+        if name == "frequency":
+            expected["no_control"] = rows[f"{base}_no_control"]["spearman_rho"]
+        table = tables[name]
+        keys = {column.removeprefix(f"{x}_rank_z_") for column in table.columns if column.startswith(f"{x}_rank_z_")}
+        assert keys == set(expected), f"{stems[name]}: panels {sorted(keys)}, expected {sorted(expected)}"
         for key, rho in expected.items():
-            table = tables[name]
             slope = np.polyfit(table[f"{x}_rank_z_{key}"], table[f"jaccard_pct_rank_z_{key}"], 1)[0]
             assert abs(slope - rho) < 1e-9, f"{stems[name]} {key}: CSV slope {slope:.6f}, rho {rho:.6f}"
-    return f"outputs: {len(stems)} figures, one PNG and one CSV each, CSV columns reproduce all eight panels"
+    return f"outputs: {len(stems)} figures, one PNG and one CSV each, CSV columns reproduce all five panels"
 
 
 def check_section_rows() -> str:
-    """Section 2.5 reports the corpus-named panels and the three partial rows, and skips a missing column."""
+    """Section 2.5 reports the corpus-named panels and the two partial rows, and skips a missing column."""
     meta, sim = synthetic()
     scope = SimpleNamespace(label="whole_model", is_whole_model=True, expert_df=pd.DataFrame())
     row = m2.run_frequency_correlations(scope, meta, meta, sim, None, "fineweb")
     expected = {f"rho_frequency_fineweb_vs_{y}" for y in ("expert_count", "jaccard", "overlap", "human_typicality")}
     expected |= {f"rho_partial_correlation_jaccard_frequency{suffix}"
-                 for suffix in ("", "_no_control", "_within_given_human_typicality")}
+                 for suffix in ("_no_control", "_within_given_human_typicality")}
     assert expected <= set(row), f"missing {sorted(expected - set(row))}"
+    assert "rho_partial_correlation_jaccard_frequency" not in row, "the pooled partial given typicality must be gone"
     stale = [key for key in row if "frequency_us" in key or "frequency_wiki" in key or "_category" in key]
     assert not stale, f"stale keys {stale}"
     reported = {key for key in row if key.startswith("rho_")}

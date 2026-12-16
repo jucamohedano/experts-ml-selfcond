@@ -103,7 +103,7 @@ def check_cosine_typicality() -> str:
         assert same_points(points(axis), group.human_typicality, group.global_cosine_typicality), "raw values drawn"
         expected = np.polyfit(group.human_typicality, group.global_cosine_typicality, 1)[0]
         assert abs(line_slope(axis) - expected) < 1e-9 and not has_band(axis), "least-squares line without a band"
-        assert axis.get_xlabel() == "Human typicality", f"x label {axis.get_xlabel()!r}"
+        assert axis.get_xlabel() == "Human typicality (mean rating, 1 to 7)", f"x label {axis.get_xlabel()!r}"
     empty = m2._summarize_typicality(m2.typicality_agreement(cosine.iloc[:0]))
     assert np.isnan(empty["typicality_spearman_rho"]) and empty["n_typicality_concepts"] == 0, f"{empty}"
     return f"cosine typicality: weighted rho {row['typicality_spearman_rho']:.3f} at p {row['typicality_spearman_p']}"
