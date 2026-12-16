@@ -11,6 +11,8 @@ Checks:
   2. A layer's rho, Mantel p and bootstrap interval, pooled and held out, do not depend on the layers swept before it.
   3. The middle-third contrast has the exact two-sided p over all C(12, 4) assignments of twelve blocks, and with
      twenty-eight blocks a p in [floor, 1] that does not change when the curve is mirrored.
+  4. A layer's noise ceiling is the square root of the Spearman-Brown corrected split-half reliability of its
+     embedding matrix, and its rho over the ceiling divides by that square root.
 
 Usage, from scripts/:
     python tests/check_module4_rsa_statistics.py
@@ -25,7 +27,7 @@ from scipy import stats
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from modules import module_4_embedding_rsa as m4
-from utils.statistics import PERMUTATIONS
+from utils.statistics import PERMUTATIONS, spearman_brown
 from _report import run
 
 N_CONCEPTS, N_UNITS, WIDTH = 40, 60, 8
@@ -121,8 +123,20 @@ def check_middle_third() -> str:
     return f"middle third: exact p {exact:.4f} over 495 assignments, 28 blocks p {low} either way"
 
 
+def check_ceiling() -> str:
+    experts, meta, cache = fixture()
+    sweep, _ = m4.compute_embedding_rsa_sweep(experts, meta, cache, mapping(range(6)), sublayer_filter="mlp")
+    row = sweep[(sweep.embedding_metric == m4.PRIMARY_METRIC) & (sweep.block == 5)].iloc[0]
+    halves = [m4._offdiag(m4.embedding_rdm(m4._embedding_matrix(cache, key, cache["concepts"], "h.5.mlp")))
+              for key in ("half_a", "half_b")]
+    reliability = spearman_brown(stats.spearmanr(*halves).statistic)
+    assert abs(row.noise_ceiling_splithalf - reliability ** 0.5) < 1e-12, (row.noise_ceiling_splithalf, reliability)
+    assert abs(row.rho_over_noise_ceiling - row.rho_expert_vs_embedding / reliability ** 0.5) < 1e-12
+    return f"ceiling {row.noise_ceiling_splithalf:.3f}, the square root of the reliability {reliability:.3f}"
+
+
 def checks(failures: list) -> str:
-    return ", ".join([check_mantel(), check_independence(), check_middle_third()])
+    return ", ".join([check_mantel(), check_independence(), check_middle_third(), check_ceiling()])
 
 
 if __name__ == "__main__":

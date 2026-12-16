@@ -1,8 +1,10 @@
 """
 Textbook statistics shared by several files: Spearman's rho over all items or within groups, its partial form, the
-two-sided permutation p of both, and the Spearman-Brown correction.
+two-sided permutation p of both, the Spearman-Brown correction and the noise ceiling, the one-sided permutation p of a
+score, the corrected resampled t test of two cross-validated learners and Holm's adjustment.
 
-Used by every correlation and permutation test of modules 1 to 5 and by the human-rating noise ceiling.
+Used by every correlation and permutation test of modules 1 to 5, by module 5's category decoding and by the
+human-rating noise ceiling.
 
 Explanations: documentation/README.md, section "Correlations and permutation tests".
 """
@@ -31,6 +33,14 @@ def spearman_brown(reliability: float) -> float:
     if not np.isfinite(reliability) or reliability <= -1.0:
         return np.nan
     return float(2.0 * reliability / (1.0 + reliability))
+
+
+def noise_ceiling(reliability):
+    """Highest correlation a predictor free of measurement noise can reach with a measure of this reliability, the
+    square root of the reliability, NaN unless it is positive."""
+    values = np.asarray(reliability, dtype=float)
+    ceiling = np.sqrt(np.where(values > 0, values, np.nan))
+    return float(ceiling) if ceiling.ndim == 0 else ceiling
 
 
 def _group_index(groups, n: int) -> tuple[list, list]:
@@ -267,6 +277,41 @@ def mean_difference_interval(differences, level: float = 0.95) -> tuple[float, f
     mean = float(values.mean())
     half = float(stats.t.ppf((1 + level) / 2, len(values) - 1) * values.std(ddof=1) / math.sqrt(len(values)))
     return mean, mean - half, mean + half
+
+
+def upper_permutation_p(observed, null):
+    """One-sided permutation p of a score that is large under the alternative, the observed value counted among the
+    reassignments, per column of null."""
+    observed, null = np.asarray(observed, dtype=float), np.asarray(null, dtype=float)
+    hits = (null >= observed - _TOLERANCE).sum(axis=0)
+    p = np.where(np.isfinite(observed), (1 + hits) / (1 + len(null)), np.nan)
+    return float(p) if p.ndim == 0 else p
+
+
+def corrected_resampled_t(differences, test_train_ratio: float) -> tuple[float, float]:
+    """Nadeau and Bengio's corrected resampled t and its two-sided p over the per-split differences of two learners."""
+    values = np.asarray(differences, dtype=float)
+    values = values[np.isfinite(values)]
+    if len(values) < 2:
+        return np.nan, np.nan
+    variance = values.var(ddof=1) * (1 / len(values) + test_train_ratio)
+    if variance <= 0:
+        return np.nan, np.nan
+    t = float(values.mean() / math.sqrt(variance))
+    return t, float(2 * stats.t.sf(abs(t), len(values) - 1))
+
+
+def holm(p_values) -> np.ndarray:
+    """Holm's step-down adjustment of a family of p values, NaN entries left out of the family and kept NaN."""
+    p = np.asarray(p_values, dtype=float)
+    adjusted = np.full(len(p), np.nan)
+    finite = np.flatnonzero(np.isfinite(p))
+    order = finite[np.argsort(p[finite], kind="stable")]
+    running = 0.0
+    for rank, index in enumerate(order):
+        running = max(running, min(1.0, (len(order) - rank) * p[index]))
+        adjusted[index] = running
+    return adjusted
 
 
 def correlation(x, y, controls=(), groups=None, ranks: bool = True) -> float:

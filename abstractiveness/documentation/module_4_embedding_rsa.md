@@ -54,11 +54,11 @@ The concept-bootstrap intervals resample the concepts 1,000 times with replaceme
 
 ### 4.3 Noise ceiling
 
-A layer's $\rho$ cannot exceed the reliability of its own embedding matrix, so a rising curve could mean deeper layers are simply less noisy rather than more aligned. The precompute stores positive-sentence sums split by the parity of the sentence index within each batch, giving two independent half-estimates per concept. The ceiling is their agreement,
+A layer's $\rho$ cannot exceed the square root of the reliability of its own embedding matrix, so a rising curve could mean deeper layers are simply less noisy rather than more aligned. The precompute stores positive-sentence sums split by the parity of the sentence index within each batch, giving two independent half-estimates per concept. The reliability is their agreement and the ceiling its square root (README, *Noise ceiling*),
 
-$$r_\ell = \mathrm{Spearman}\big(\mathrm{offdiag}(S^{\mathrm{emb},\ell}_{A}), \, \mathrm{offdiag}(S^{\mathrm{emb},\ell}_{B})\big), \qquad \text{ceiling}_\ell = \frac{2 r_\ell}{1 + r_\ell},$$
+$$r_\ell = \mathrm{Spearman}\big(\mathrm{offdiag}(S^{\mathrm{emb},\ell}_{A}), \, \mathrm{offdiag}(S^{\mathrm{emb},\ell}_{B})\big), \qquad R_\ell = \frac{2 r_\ell}{1 + r_\ell}, \qquad \text{ceiling}_\ell = \sqrt{R_\ell},$$
 
-with the Spearman-Brown correction applied once, because each half rests on 200 sentences rather than 400. Measured on GPT-2 the ceiling is 0.98 to 0.99 at every layer, so the embedding matrices are close to perfectly reliable and the ceiling explains none of the depth variation. `rho_over_noise_ceiling` reports $\rho_\ell / \text{ceiling}_\ell$.
+with the Spearman-Brown correction applied once, because each half rests on 200 sentences rather than 400. Measured on GPT-2 the reliability is 0.98 to 0.99 at every layer, a ceiling of 0.99 to 0.995, so the embedding matrices are close to perfectly reliable and the ceiling explains none of the depth variation. `rho_over_noise_ceiling` reports $\rho_\ell / \text{ceiling}_\ell$. Until 26 November 2026 the ceiling was $R_\ell$ itself (`fixes.md`).
 
 ### 4.4 Two confounds, and what survives them
 
@@ -106,7 +106,7 @@ Both models come from the final trees, GPT-2 in `research_plots_gpt2_richie_hsj_
 | 0.8 | 0.193 | [0.158, 0.229] | 0.189 | 0.198 | 0.43 | +0.002 |
 | 0.9 | 0.063 | [0.038, 0.089] | 0.063 | 0.065 | 0.26 | +0.002 |
 
-The noise ceiling is 0.981 at every threshold, being a property of the embedding side alone, which does not depend on $\tau$.
+The noise ceiling is 0.990 at every threshold, the square root of the reliability 0.981, being a property of the embedding side alone, which does not depend on $\tau$.
 
 Qwen3-1.7B-Base, called Qwen3 below, on the same dataset, headline layer `103.L.14.mlp.gate_proj` (block 14 of 28).
 
@@ -118,11 +118,11 @@ Qwen3-1.7B-Base, called Qwen3 below, on the same dataset, headline layer `103.L.
 | 0.8 | 0.343 | [0.309, 0.379] | 0.343 | 0.388 | 0.92 | -0.020 |
 | 0.9 | 0.169 | [0.140, 0.199] | 0.169 | 0.189 | 0.82 | -0.010 |
 
-Its noise ceiling is 0.977, again constant across thresholds.
+Its noise ceiling is 0.988, the square root of the reliability 0.977, again constant across thresholds.
 
 The two architectures agree on every qualitative point. Agreement is strong at permissive thresholds and decays as the threshold tightens, the middle third never beats the outer thirds, the peak plateau covers most or all of the network, and the depth curve tracks expert density. Qwen3 degrades more gracefully at the strict end, holding $\rho = 0.17$ at AP 0.9 against GPT-2's 0.06, which is consistent with its larger expert pool leaving more structure intact after thresholding. Its depth curve varies more, from 0.60 to 0.76 across the 28 blocks against 0.63 to 0.70 for GPT-2, peaking late at block 24 with a plateau of 17 of the 28 blocks at AP 0.5 that widens to all of them from AP 0.7, so the depth-invariance conclusion is weaker for the larger model at the permissive end.
 
-**The expert set does recover the model's semantic geometry.** At AP 0.5 the two systems agree at $\rho = 0.635$ (GPT-2) and $\rho = 0.661$ (Qwen3) against ceilings of 0.981 and 0.977, from a comparison in which one side is a binary set-membership pattern and the other a continuous activation geometry. This is the module's main result and it supports the validity of the expert-set methodology. The leave-one-out control changes the value by at most 0.004, so the agreement is not carried by any single concept.
+**The expert set does recover the model's semantic geometry.** At AP 0.5 the two systems agree at $\rho = 0.635$ (GPT-2) and $\rho = 0.661$ (Qwen3) against ceilings of 0.990 and 0.988, from a comparison in which one side is a binary set-membership pattern and the other a continuous activation geometry. This is the module's main result and it supports the validity of the expert-set methodology. The leave-one-out control changes the value by at most 0.004, so the agreement is not carried by any single concept.
 
 **Agreement falls steeply as the threshold tightens**, from 0.64 to 0.06 in GPT-2 and 0.66 to 0.17 in Qwen3. This is expected and is not a failure: at strict thresholds most concept pairs share no experts at all, and a nearly empty Jaccard matrix cannot track a full geometry. It does set a practical ceiling on how strict a threshold can be before the expert set stops describing the model, which is useful alongside module 1's zero-expert findings.
 
@@ -179,7 +179,7 @@ One row per (`embedding_metric`, layer) of one sublayer's own layers, swept agai
 | rho_expert_vs_embedding_holdout | rho_expert_vs_embedding recomputed with this layer's own contribution removed from the pool | float in [-1, 1], NaN on `cosine_raw` rows |
 | rho_holdout_ci95_lo, rho_holdout_ci95_hi | 95% bootstrap interval around rho_expert_vs_embedding_holdout | float in [-1, 1], NaN on `cosine_raw` rows |
 | mantel_p_value_holdout | Two-sided Mantel p-value for the holdout rho | float in [0, 1], NaN on `cosine_raw` rows |
-| noise_ceiling_splithalf | Split-half, Spearman-Brown corrected reliability of this layer's embedding matrix | float in (0, 1] or NaN |
+| noise_ceiling_splithalf | Square root of the split-half, Spearman-Brown corrected reliability of this layer's embedding matrix | float in (0, 1] or NaN |
 | rho_over_noise_ceiling | rho_expert_vs_embedding divided by noise_ceiling_splithalf | float, typically in [0, 1] |
 
 Example (head of `embedding_rsa_layer_sweep.csv` in `4_embedding_rsa/`, GPT-2, AP 0.5, `research_plots_gpt2_richie_hsj_restructured_final`, the analysis sublayer's own file, primary metric rows):

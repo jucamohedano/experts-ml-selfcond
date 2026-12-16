@@ -1,5 +1,5 @@
 """
-Richie and Bhatia Study 1 pairwise similarity ratings, per pair and as split-half noise ceilings.
+Richie and Bhatia Study 1 pairwise similarity ratings, per pair, with their split-half reliability and noise ceiling.
 
 Used by module 2's human validation (section 2.3) and module 5's pair-similarity study.
 
@@ -12,7 +12,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
-from utils.statistics import spearman_brown
+from utils.statistics import noise_ceiling, spearman_brown
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -85,10 +85,10 @@ def human_pair_lookup() -> dict:
 
 
 @functools.lru_cache(maxsize=8)
-def human_noise_ceiling(n_splits: int = 200, seed: int = 0) -> dict:
-    """Per-category split-half reliability, Spearman-Brown corrected."""
+def human_split_half_reliability(n_splits: int = 200, seed: int = 0) -> dict:
+    """Per-category split-half reliability of the mean ratings, Spearman-Brown corrected."""
     rng = np.random.default_rng(seed)
-    ceilings = {}
+    reliabilities = {}
     for category in CATEGORY_FILES:
         frame, columns = _category_frame(category)
         subset = frame[columns]
@@ -100,5 +100,12 @@ def human_noise_ceiling(n_splits: int = 200, seed: int = 0) -> dict:
             usable = first.notna() & second.notna()
             if int(usable.sum()) > MIN_SPLIT_OVERLAP:
                 rhos.append(spearmanr(first[usable], second[usable]).statistic)
-        ceilings[category] = float(spearman_brown(float(np.mean(rhos))))
-    return ceilings
+        reliabilities[category] = float(spearman_brown(float(np.mean(rhos))))
+    return reliabilities
+
+
+def human_noise_ceiling(n_splits: int = 200, seed: int = 0) -> dict:
+    """Per-category noise ceiling, the highest correlation a predictor free of rater noise can reach with the mean
+    ratings, the square root of the split-half reliability."""
+    return {category: noise_ceiling(reliability)
+            for category, reliability in human_split_half_reliability(n_splits, seed).items()}

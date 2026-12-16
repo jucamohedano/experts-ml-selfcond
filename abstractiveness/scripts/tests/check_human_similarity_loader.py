@@ -6,7 +6,8 @@ Checks:
   2. Every word and concept key exists in the metadata, squash keyed per sense in both categories.
   3. Ratings on the 1 to 7 scale, 19 to 39 raters, pairs in canonical order.
   4. The lookup holds every pair and orders two anchor pairs correctly.
-  5. Split-half noise ceilings exist for every category and fall in a plausible range.
+  5. Split-half reliabilities exist for every category and fall in a plausible range, and each category's noise
+     ceiling is the square root of its reliability.
 
 Usage, from scripts/:
     python tests/check_human_similarity_loader.py
@@ -16,7 +17,8 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from core.human_similarity_ratings import load_human_similarity, human_noise_ceiling, human_pair_lookup
+from core.human_similarity_ratings import (load_human_similarity, human_noise_ceiling, human_pair_lookup,
+                                          human_split_half_reliability)
 from _report import run
 
 METADATA = pathlib.Path(__file__).resolve().parents[3] / "abstractiveness/assets/metadata_Richie_HSJ.json"
@@ -54,13 +56,15 @@ def checks(failures: list) -> str:
     assert lookup[("melon", "watermelon")] > 6.0, "melon/watermelon should be rated very similar"
     assert lookup[("banana", "olive")] < 2.0, "banana/olive should be rated very dissimilar"
 
-    ceiling = human_noise_ceiling()
-    assert set(ceiling) == set(EXPECTED_PAIRS), f"ceiling categories wrong: {sorted(ceiling)}"
-    for category, value in ceiling.items():
+    reliability, ceiling = human_split_half_reliability(), human_noise_ceiling()
+    assert set(reliability) == set(ceiling) == set(EXPECTED_PAIRS), f"ceiling categories wrong: {sorted(ceiling)}"
+    for category, value in reliability.items():
         if not 0.75 < value < 0.99:
-            failures.append(f"{category} ceiling {value:.3f} outside the plausible range")
-    return (f"{len(pairs)} pairs, ceilings "
-            + ", ".join(f"{c} {ceiling[c]:.3f}" for c in sorted(ceiling)))
+            failures.append(f"{category} reliability {value:.3f} outside the plausible range")
+        if abs(ceiling[category] - value ** 0.5) > 1e-12:
+            failures.append(f"{category} ceiling {ceiling[category]:.4f} is not the square root of {value:.4f}")
+    return (f"{len(pairs)} pairs, reliabilities and ceilings "
+            + ", ".join(f"{c} {reliability[c]:.3f} / {ceiling[c]:.3f}" for c in sorted(ceiling)))
 
 
 if __name__ == "__main__":

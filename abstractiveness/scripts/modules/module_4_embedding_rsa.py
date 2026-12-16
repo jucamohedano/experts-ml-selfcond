@@ -41,7 +41,7 @@ from statsmodels.nonparametric.smoothers_lowess import lowess
 
 from utils.logging_and_io import save_dataframe
 from modules.shared_expert_set_measures import pair_similarity_vector, pair_shared_count_vector
-from utils.statistics import permutation_p, reassignments, spearman_brown, spearman_test
+from utils.statistics import noise_ceiling, permutation_p, reassignments, spearman_brown, spearman_test
 from core.embedding_cache import layer_slice
 from core.expert_data_loading import filter_expert_data_to_sublayer
 from utils.plotting import (_plot_heatmap_with_leaders, build_category_color_map, fig_width_for,
@@ -213,9 +213,9 @@ def compute_embedding_rsa_sweep(sublayer_expert_df: pd.DataFrame, concept_metada
                               reassigned rather than pairs.
       mantel_p_fdr_bh         : Benjamini-Hochberg across the layers of one metric.
       rho_ci95_lo/hi         : concept bootstrap interval, chosen analysis sublayer only.
-      noise_ceiling_splithalf : split-half reliability of this layer's embedding structure,
-                              Spearman-Brown corrected. NaN when the cache holds no
-                              genuine halves.
+      noise_ceiling_splithalf : square root of the Spearman-Brown corrected split-half
+                              reliability of this layer's embedding structure. NaN when
+                              the cache holds no genuine halves.
       rho_over_noise_ceiling  : rho_expert_vs_embedding / noise_ceiling_splithalf.
       n_expert_units          : size of the expert pool behind the (fixed) expert side.
     """
@@ -280,8 +280,8 @@ def compute_embedding_rsa_sweep(sublayer_expert_df: pd.DataFrame, concept_metada
                 if has_halves:
                     half_a = embedding_rdm(_embedding_matrix(embedding_cache, "half_a", concepts, layer), metric)
                     half_b = embedding_rdm(_embedding_matrix(embedding_cache, "half_b", concepts, layer), metric)
-                    row["noise_ceiling_splithalf"] = spearman_brown(
-                        stats.spearmanr(_offdiag(half_a), _offdiag(half_b)).statistic)
+                    row["noise_ceiling_splithalf"] = noise_ceiling(spearman_brown(
+                        stats.spearmanr(_offdiag(half_a), _offdiag(half_b)).statistic))
                 if is_chosen:
                     row["rho_ci95_lo"], row["rho_ci95_hi"] = bootstrap_rdm_rho_ci(expert_similarity, similarity)
                     held_out = leave_one_out.get(record.layer_idx)

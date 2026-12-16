@@ -21,6 +21,9 @@ Checks:
   8. Residuals in the values' own units: the deviation from the mean without controls, from each group's mean within
      groups, and from each group's own least-squares line on a control.
   9. The mean difference interval is the t interval with n - 1 degrees of freedom, three NaN below two values.
+ 10. The noise ceiling is the square root of a positive reliability, NaN otherwise, and on simulated raters with known
+     true scores it matches the Spearman the true scores reach with the mean ratings, which the reliability falls
+     below.
 
 Usage, from scripts/:
     python tests/check_shared_statistics.py
@@ -34,8 +37,8 @@ from scipy import stats
 from sklearn.metrics import roc_auc_score
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from utils.statistics import (PERMUTATIONS, correlation, mean_difference_interval, permutation_p, rank_scores,
-                              reassignments, residuals, spearman_test)
+from utils.statistics import (PERMUTATIONS, correlation, mean_difference_interval, noise_ceiling, permutation_p,
+                              rank_scores, reassignments, residuals, spearman_brown, spearman_test)
 from modules.shared_expert_set_measures import category_alignment_metrics
 from _report import run
 
@@ -248,9 +251,25 @@ def check_interval() -> str:
     return f"interval: {mean:.3f} [{low:.3f}, {high:.3f}]"
 
 
+def check_noise_ceiling() -> str:
+    assert abs(noise_ceiling(0.81) - 0.9) < 1e-12 and np.allclose(noise_ceiling(np.array([0.64, 0.25])), [0.8, 0.5])
+    assert all(np.isnan(noise_ceiling(r)) for r in (0.0, -0.2, np.nan)), "no ceiling without a positive reliability"
+    rng = np.random.default_rng(3)
+    true = rng.normal(size=400)
+    ratings = true + 2.0 * rng.normal(size=(30, 400))
+    halves = [stats.spearmanr(ratings[order[:15]].mean(axis=0), ratings[order[15:]].mean(axis=0)).statistic
+              for order in (rng.permutation(30) for _ in range(100))]
+    reliability = spearman_brown(float(np.mean(halves)))
+    reached = stats.spearmanr(true, ratings.mean(axis=0)).statistic
+    assert abs(noise_ceiling(reliability) - reached) < 0.02, (noise_ceiling(reliability), reached)
+    assert reliability < reached - 0.03, (reliability, reached)
+    return f"noise ceiling: {noise_ceiling(reliability):.3f}, true scores reach {reached:.3f}, reliability {reliability:.3f}"
+
+
 def checks(failures: list) -> str:
     return ", ".join([check_scores(), check_pooled(), check_partial(), check_within(), check_exact(),
-                      check_mantel(), check_small_groups_and_alignment(), check_residuals(), check_interval()])
+                      check_mantel(), check_small_groups_and_alignment(), check_residuals(), check_interval(),
+                      check_noise_ceiling()])
 
 
 if __name__ == "__main__":
