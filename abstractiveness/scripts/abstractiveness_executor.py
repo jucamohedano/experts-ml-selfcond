@@ -236,6 +236,8 @@ if __name__ == "__main__":
                         help=f"modules to run, overriding ENABLED_MODULES (default {sorted(ENABLED_MODULES)})")
     parser.add_argument("--ap", nargs="+", type=float, metavar="T",
                         help=f"AP thresholds to run, a subset of the sweep (default {AP_THRESHOLDS})")
+    parser.add_argument("--sections", nargs="+", metavar="S",
+                        help="module 1 sections to run, e.g. 1.2 (default every section)")
     args = parser.parse_args()
     ACTIVE_CONFIG = args.config
     if args.modules:
@@ -321,7 +323,8 @@ if __name__ == "__main__":
                     entries += section_entries(
                         module_1_expert_distribution, module_dirs[1],
                         module_1_expert_distribution.execute_module_1_expert_distribution(
-                            scope, concept_metadata, module_dirs[1], per_concept=detailed))
+                            scope, concept_metadata, module_dirs[1], per_concept=detailed,
+                            sections=set(args.sections) if args.sections else None))
                 if 2 in ENABLED_MODULES:
                     entries += section_entries(
                         module_2_similarities, module_dirs[2],
@@ -336,7 +339,8 @@ if __name__ == "__main__":
                 if 5 in ENABLED_MODULES and full_scope:
                     _, row = module_5_typicality_prediction.execute_module_5_typicality_prediction(
                         scope, concept_metadata, module_dirs[5], axis_sensitivity=(ap == REFERENCE_AP),
-                        probing_sentences_dir=PROBING_SENTENCES_DIR, architecture=ARCHITECTURE)
+                        probing_sentences_dir=PROBING_SENTENCES_DIR, architecture=ARCHITECTURE,
+                        frequency_corpus=cfg["frequency_corpus"], sublayer_sweep=detailed)
                     entries.append((module_dirs[5], module_5_typicality_prediction.SUMMARY_LABELS, "Module 5", row))
 
                 for folder, labels, title, row in entries:

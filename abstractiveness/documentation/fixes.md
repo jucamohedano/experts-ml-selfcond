@@ -246,6 +246,8 @@ AP 0.6, block axis, `category_entropy_gearys_by_block.csv`, number of the 8 name
 | names more spread than the median member | 3 vs 5 | 4 vs 6 |
 | names rougher than the median member | 6 vs 8 | 5 vs 7 |
 
+The matched column comes from the matching of the trees written before 3 December 2026, which subsampled only the members larger than the name and left the others out. The current code compares every pair at its smaller expert count and tests the mean percentile of the eight names (module 1 page, *Per-category spread and smoothness*), and neither tree was rerun with it.
+
 ### Module 1, sublayer informativeness
 
 Category alignment ROC-AUC of the members at AP 0.5 and 0.6, and each level's share of its own experts at AP 0.6 in percent, `sublayer_informativeness.csv` and its summary.
@@ -555,3 +557,37 @@ On the GPT-2 v3 tree at AP 0.6, whole model, with the Jensen-Shannon divergence,
 | `jaccard_profile_both` | 0.3357 | 0.3513 |
 
 The Jaccard cell keeps its value, since one feature with a positive weight keeps its order inside every category. The profile alone turns from inverted to weakly positive, and every cell adding a profile feature to $J$ gains 0.016 to 0.018. The ranker accuracies of Study A are unchanged to the last digit, the ranker having always fitted differences inside one category, and `regression_accuracy` moves by up to 3.6 points on the Jensen-Shannon divergence, from 62.5 to 59.0% for $\{J, S, z\}$ under the other members, and by up to 10.6 points on a single profile feature of another metric, from 51.9 to 41.4% for the Wasserstein profile alone under the category name. The old outputs are kept in `results/_archive_2026-11-10/research_plots_gpt2_richie_hsj_v3/AP_0.6/5_typicality_prediction/`, and every other tree keeps the pooled values until module 5 is rerun on it.
+
+## Human typicality in rating units, pooled typicality correlations removed (modules 2 and 5, November 2026)
+
+Until 18 November 2026 `typicality_HSJ_pairwise` and `typicality_HSJ_spam` were min-max scaled within each category and rounded to three decimals. Since then they hold the raw family-resemblance score, the mean rating with the other members on the 1 to 7 scale for the pairwise column and minus the mean arrangement distance for SpAM, unrounded since three decimals would tie two members of one category (dataset and metadata page, section 5.1). The scaling was increasing within a category and its rounding tied no members, so every within-category rank is identical: the regenerated metadata differs only in the two typicality columns, and `check_recompute_from_expertise` passes on both v3 trees at AP 0.6 against the stored within-category values.
+
+The same day the pooled panels involving typicality were removed from the two partial figures, "No control" and "Given <corpus> frequency" of section 2.4 and "Given human typicality" of section 2.5, since a pooled rank mixes a category-level term into a member-level question, the shape of each category's distribution under min-max scaling or its cohesion in rating units. Section 2.5 keeps Jaccard against frequency over all members as its uncontrolled reference, since it involves no typicality. Values on the v3 trees at AP 0.6, Qwen3-1.7B-Base / GPT-2:
+
+| Correlation | Pooled, min-max (removed) | Pooled, rating units (never written) | Within categories (kept) |
+|---|---|---|---|
+| typicality against Jaccard | 0.431 / 0.207 | 0.414 / 0.190 | 0.431 / 0.227 |
+| same, given frequency | 0.474 / 0.250 | 0.502 / 0.274 | 0.490 / 0.262 |
+| frequency against Jaccard, given typicality | 0.405 / 0.414 | 0.455 / 0.434 | 0.397 / 0.380 |
+| typicality against frequency | not written, pooled | $-0.147$ / $-0.150$ | 0.093 / 0.059 |
+
+The last row shows what a pooled typicality correlation measures in rating units: the cohesive categories, birds, fruit and vegetables, hold less frequent words, which turns a null association inside categories into a negative one over all members.
+
+Three outputs change with the units. Module 5's `RANK_MARGIN` of 0.10 now reads in rating points, keeping 1,861 of 2,418 member pairs as clear against 1,853 on the min-max scale, 1,816 in both, so `accuracy_clear` moves slightly once module 5 reruns, and `GAP_BINS` ends at 1.50. Section 2.4's `<category>_typicality_comparison_bar.png` draws each member's rank under both measures, the two being on different scales, and the twin axis of `jaccard_hierarchy_<category>.png` reads in rating units. Module 3's `avg_human_typicality` becomes the members' mean rating, close to the category's cohesion. The stored trees keep the min-max values and the pooled rows until module 2, and module 5 for `accuracy_clear`, rerun. The previous metadata is `temp_docs/archive/metadata_Richie_HSJ_before_2026-11-18.json`.
+
+## Noise ceiling as the square root of the reliability (modules 2, 4 and 5, November 2026)
+
+Until 26 November 2026 the noise ceiling was the split-half reliability $R$ itself, the Spearman-Brown corrected agreement of two halves of the raters (section 2.3 and Study B) or of the probing sentences (module 4). $R$ is the correlation two independent measurements reach with each other, both carrying noise. A model carries none of the raters' noise, so its correlation with the mean ratings is attenuated once and reaches at most $\sqrt{R}$, and dividing by $R$ let a perfect model score $1/\sqrt{R}$ of the ceiling, 106% at the weighted mean $R$ of 0.884. Simulated raters with known true pair means on the real rating design gave $R$ of 0.850 to 0.897 while the true means correlated 0.923 to 0.947 with the observed means, the square roots of $R$ (`temp_docs/human_targets_pairwise_vs_spam_2026-11-25/ceiling_simulation.py`). The ceiling is now $\sqrt{R}$, `noise_ceiling` in `utils/statistics.py`, returned by `human_noise_ceiling`, which keeps $R$ as `human_split_half_reliability`. Every ratio falls by the factor $\sqrt{R}$, 0.940 at the weighted mean, and no comparison between cells changes.
+
+On the v3 trees at AP 0.6, Qwen3-1.7B-Base / GPT-2:
+
+| Ratio to the noise ceiling | Ceiling $R$, before | Ceiling $\sqrt{R}$, now |
+|---|---|---|
+| Weighted mean human ceiling | 0.884 | 0.940 |
+| Section 2.3 and Study B, $J$ | 0.609 / 0.387 | 0.572 / 0.364 |
+| Section 2.3, depth profile $S$ (`js_divergence`) | 0.147 / 0.131 | 0.138 / 0.123 |
+| Study B, $\{J, J_1..J_4\}$ | 0.663 / 0.393 | 0.623 / 0.370 |
+| Study B, $\{s\}$ | 0.710 / 0.710 | 0.667 / 0.667 |
+| Study B, $\{J, s\}$ | 0.727 / 0.710 | 0.683 / 0.668 |
+
+Module 4's embedding ceiling rises from 0.98 to 0.99, so its ratios move by less than 1%. The trees hold the old ceiling until modules 2, 4 and 5 rerun.

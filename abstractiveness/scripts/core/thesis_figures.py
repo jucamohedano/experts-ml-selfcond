@@ -2,8 +2,8 @@
 The Chapter 3 figures redrawn from the CSVs of the two reference trees, with the ranges both models share, into
 each tree and into one folder per model named as in the thesis source, and the Chapter 4 figures into the same
 folder: the tree comparison, the added-value figure and every cell of Studies A and B under one profile metric per
-group, both on ranges the two models share, the depth-resolved overlap, and for v3 the same-token table of the intact
-and context-only runs.
+group, both on ranges the two models share, the depth-resolved overlap, the category decoding and its depth patterns,
+and for v3 the same-token table of the intact and context-only runs.
 
 Used by hand after the reference trees are regenerated, it reads no expert data. The trees of Chapter 4 are rebuilt
 from the stored similarity matrices and must reproduce the stored cluster assignment.
@@ -34,7 +34,8 @@ from modules.module_2_similarities import (HUMAN_PLOT_SUBJECTS, WEIGHTED_MEAN, p
                                            plot_human_similarity_decomposition, plot_human_vs_expert,
                                            plot_text_baseline)
 from modules.module_5_typicality_prediction import (CLUSTER_CUT_K, COUNT_MATCHED_SPACE, EXPERT_SET_SPACE,
-                                                    CHANCE_ACCURACY, plot_added_value, plot_overlap_by_depth,
+                                                    CHANCE_ACCURACY, plot_added_value, plot_category_decoding,
+                                                    plot_decoding_patterns, plot_overlap_by_depth,
                                                     plot_selected_metric_comparison, plot_tree_comparison)
 from utils.plotting import PRINT_WIDTH, build_category_color_map
 
@@ -52,6 +53,7 @@ FIGURES = [f"{DISTRIBUTION}/mean_expert_layer_distribution_cumulative_by_block.p
 MODULE5 = "5_typicality_prediction"
 DENDROGRAMS = f"{MODULE5}/5.3_concept_structure/dendrograms"
 DEPTH = f"{MODULE5}/5.4_depth_resolved_overlap"
+DECODING = f"{MODULE5}/5.5_category_decoding"
 PAIR_PARTIALS = f"{MODULE5}/5.2_pair_similarity/pair_similarity_partials.csv"
 SPACE_NAMES = {EXPERT_SET_SPACE: "Jaccard index", "js_divergence": "Jensen-Shannon divergence", "js_distance":
                "Jensen-Shannon distance", "hellinger": "Hellinger", "profile_jaccard": "Weighted Jaccard index",
@@ -181,6 +183,33 @@ def depth_figures(trees: dict, figures: pathlib.Path) -> None:
                                   print_width=PRINT_WIDTH["half"])
 
 
+def decoding_figures(trees: dict, figures: pathlib.Path) -> None:
+    """Each model's category decoding and depth patterns at half width, the accuracies on the range both models share."""
+    tables = {}
+    for model, tree in trees.items():
+        if (tree / DECODING / "decoding_accuracy.csv").exists():
+            tables[model] = {name: pd.read_csv(tree / DECODING / f"{name}.csv") if (tree / DECODING / f"{name}.csv").exists()
+                             else pd.DataFrame() for name in ("decoding_accuracy", "sublayer_decoding",
+                                                             "decoding_repetitions", "decoding_patterns")}
+        else:
+            print(f"WARNING {model}: no {tree / DECODING}, run Study E on it")
+    if not tables:
+        return
+    top = max(table["decoding_repetitions"].ba.max() for table in tables.values())
+    xlim = (0.0, math.ceil((top + 0.02) * 20) / 20)
+    print(f"Category decoding, shared range: {xlim}")
+    for model, table in tables.items():
+        out = figures / model
+        out.mkdir(parents=True, exist_ok=True)
+        n_categories = table["decoding_patterns"].category.nunique()
+        for suffix in ("png", "pdf"):
+            plot_category_decoding(table["decoding_accuracy"], table["sublayer_decoding"], table["decoding_repetitions"],
+                                   n_categories, out / f"category_decoding.{suffix}", print_width=PRINT_WIDTH["half"],
+                                   xlim=xlim)
+            plot_decoding_patterns(table["decoding_patterns"], table["decoding_accuracy"],
+                                   out / f"decoding_patterns.{suffix}", print_width=PRINT_WIDTH["half"])
+
+
 def token_control_table(trees: dict, figures: pathlib.Path) -> None:
     """The same-token summary of each model's intact and context-only v3 runs, in one table."""
     frames = []
@@ -214,6 +243,7 @@ def main() -> None:
         added_value_figures(ready, figures)
         selected_metric_figures(ready, figures)
         depth_figures(ready, figures)
+        decoding_figures(trees, figures)
         if args.dataset == "v3":
             token_control_table(trees, figures)
     if args.chapter == 4:

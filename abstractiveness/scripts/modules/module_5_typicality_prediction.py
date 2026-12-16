@@ -1,7 +1,10 @@
 """Module 5: does the depth allocation of a word's experts predict how humans judge it?
 
-Two studies over ONE generated feature grid, both measured against human judgments rather
-than against a model-internal proxy.
+One study of human judgments over ONE generated feature grid and three references, the pairs,
+the other members and the category name, every model fitted on within-category rank scores with
+whole categories held out. Its two halves keep the folders and letters of Studies A and B. The
+members reference is the member part of the pairs reference, typicality being the row mean of
+the pair ratings, so the pairs are the main test and the category name the typicality test.
 
 Study A, folder 5.1, is the within-category pairwise typicality ranking, "of these two
 same-category concepts, which is the more typical". It is the formulation the ratings were
@@ -32,6 +35,11 @@ Profile features live on the BLOCK axis, sublayers summed within each transforme
 a profile is a genuine depth signature rather than a sublayer-alternation pattern. The flat
 layer axis is kept for one robustness line only, written once at the whole-model scope.
 
+Study E, folder 5.5, asks the converse of A and B. The profile that adds nothing to the
+Jaccard index within a category may still tell the categories apart, so a multinomial
+decoder predicts each member's category from its block profile, confounds regressed out
+inside the training folds, the whole model first and then every sub-layer type alone.
+
 The module computes every feature itself from the expert frame, so module 2 need not be
 enabled and a new metric needs no section 2.1 schema change. The same helpers over the same
 item list make the default metric's label-word columns identical to section 2.1's CSV by
@@ -55,6 +63,7 @@ and the two studies are never compared numerically against each other.
 import functools
 import itertools
 import logging
+import time
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -63,14 +72,16 @@ from matplotlib.lines import Line2D
 from scipy import sparse, stats
 from scipy.cluster import hierarchy
 from scipy.spatial.distance import squareform, pdist
+from joblib import Parallel, delayed
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.manifold import MDS
-from sklearn.metrics import (adjusted_rand_score, normalized_mutual_info_score,
+from sklearn.metrics import (adjusted_rand_score, balanced_accuracy_score, normalized_mutual_info_score,
                              silhouette_score)
 from sklearn.linear_model import LinearRegression, LogisticRegression, RidgeCV
 from sklearn.metrics import r2_score
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, StratifiedKFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import SplineTransformer, StandardScaler
 
 from utils.logging_and_io import save_dataframe
 from core.analysis_scopes import scope_out_dir, scope_summary_row, to_block_axis
@@ -87,14 +98,15 @@ from modules.shared_layer_profile_measures import (pair_layer_profile_vectors,
                                                    REPRESENTATIVE_PROFILE_METRICS)
 from core.human_similarity_ratings import human_pair_lookup, human_noise_ceiling
 from core.concept_tokens import load_concept_tokens
-from core.expert_data_loading import LAYER_ARCHITECTURES
+from core.expert_data_loading import LAYER_ARCHITECTURES, SUBLAYER_NAMES
+from modules.module_2_similarities import FREQUENCY_CORPORA
 from modules.shared_text_measures import text_similarity_frame
-from utils.statistics import (PERMUTATIONS, mean_difference_interval, permutation_p, rank_scores, reassignments,
-                              spearman_test)
+from utils.statistics import (PERMUTATIONS, corrected_resampled_t, holm, mean_difference_interval, permutation_p,
+                              rank_scores, reassignments, spearman_test, upper_permutation_p)
 from utils.plotting import (COMPARISON_STYLE, COMPARISON_COLORS, comparison_legend,
                             build_category_color_map, annotate_barh_values, style_comparison_axis,
                             comparison_panel_height, set_title, set_suptitle, SERIES_COLORS, DETAIL_COLOR,
-                            NOTE_SIZE, PRINT_WIDTH, print_style, legend_below)
+                            NOTE_SIZE, PRINT_WIDTH, print_style, legend_below, DIVERGING_CMAP, DENSITY_CMAP)
 
 log = logging.getLogger(__name__)
 
@@ -130,14 +142,15 @@ SUMMARY_LABELS = {
 
 TARGET = "human_typicality"
 
-# The three studies. A predicts which of two same-category concepts is more typical,
+# The studies. A predicts which of two same-category concepts is more typical,
 # B predicts the measured human similarity of a pair, and C drops the target entirely and
 # asks what structure the representations carry on their own, in exactly two views, a
 # dendrogram of the layer profiles and the node-link concept graph of Fedzechkina's
-# ExpertLens Figure 4. Folder names follow the "<number>_<name>" convention of the module
+# ExpertLens Figure 4. D resolves the Jaccard index block by block, and E decodes each
+# member's category from its block profile. Folder names follow the "<number>_<name>" convention of the module
 # folders themselves, and Study C's two views get one subfolder each.
 STUDY_DIRS = {"A": "5.1_typicality_ranking", "B": "5.2_pair_similarity",
-              "C": "5.3_concept_structure", "D": "5.4_depth_resolved_overlap"}
+              "C": "5.3_concept_structure", "D": "5.4_depth_resolved_overlap", "E": "5.5_category_decoding"}
 
 
 def study_dir(out_dir, study: str):
@@ -306,7 +319,7 @@ def study_b_columns(metrics: list) -> list:
 
 
 # --- study A, typicality ranking -------------------------------------------------------
-# Pairs whose two ratings differ by less than this are near-ties, where the human data is
+# Pairs whose two ratings differ by less than this many rating points are near-ties, where the human data is
 # least reliable. They stay in the training set but accuracy is also reported on the
 # clearer subset, since a model cannot be blamed for missing a distinction the ratings
 # barely make.
@@ -686,9 +699,10 @@ def evaluate_ranker(features: np.ndarray, design: pd.DataFrame, pairs: np.ndarra
     actually distinguishes the two concepts. regression_accuracy applies the per-concept
     ridge of the per-concept regression baseline to exactly the same held-out pairs, ranking each pair by its two
     predicted ratings, so the ranking formulation and the regression formulation are
-    compared on one scale rather than accuracy against R^2. The ridge is fitted on
-    within-category rank scores of the features and the ratings, as the ranker only ever
-    sees differences inside one category, so neither can lean on category means.
+    compared on one scale rather than accuracy against R^2. The ranker reads differences of
+    the within-category rank scores of the features, and the ridge is fitted on those scores
+    and the ratings', as Study B's cells are, so neither leans on category means or on how a
+    feature's scale differs between categories.
     """
     ratings = design[TARGET].to_numpy(dtype=float)
     categories = design["category"].to_numpy()
@@ -704,13 +718,13 @@ def evaluate_ranker(features: np.ndarray, design: pd.DataFrame, pairs: np.ndarra
         if not train_mask.any() or not test_mask.any():
             continue
 
-        difference = features[pairs[train_mask, 0]] - features[pairs[train_mask, 1]]
+        difference = scored_features[pairs[train_mask, 0]] - scored_features[pairs[train_mask, 1]]
         design_matrix = np.vstack([difference, -difference])
         labels = np.concatenate([(gap[train_mask] > 0).astype(int), (gap[train_mask] < 0).astype(int)])
         if len(np.unique(labels)) < 2:
             continue
 
-        test_difference = features[pairs[test_mask, 0]] - features[pairs[test_mask, 1]]
+        test_difference = scored_features[pairs[test_mask, 0]] - scored_features[pairs[test_mask, 1]]
         truth = (gap[test_mask] > 0).astype(int)
         ranker = _ranker().fit(design_matrix, labels)
         correct = ranker.predict(test_difference) == truth
@@ -1002,16 +1016,15 @@ def plot_pair_similarity(results: pd.DataFrame, per_category: pd.DataFrame, out_
     Study B: agreement with the human pair ratings, and where it comes from.
 
     Left, every cell of the generated grid against the pair-weighted mean per-category
-    Spearman, with the human noise ceiling drawn as a reference line. The ceiling is what makes
-    the bar heights readable, an agreement of 0.58 is not 58 percent of the way to a perfect
-    model, it is 65 percent of the way to what the raters themselves manage, and no model can
-    pass that line.
+    Spearman, with the human noise ceiling drawn as a reference line. The ceiling, the square
+    root of the split-half reliability, is the agreement a model free of rater noise would reach,
+    so an agreement of 0.58 is 62 percent of the way to it, and no model can pass that line.
 
     Right, the same comparison resolved per held-out category, the Jaccard cell against the
     {J, S} cell. This panel exists because gains from the layer profile elsewhere in this
     module turned out to rest on one or two categories, so a mean is not trustworthy here
     until the spread behind it is shown. Each category is drawn against its OWN ceiling,
-    since those differ (0.836 for birds against 0.935 for vehicles) and a category cannot be
+    since those differ (0.914 for birds against 0.967 for vehicles) and a category cannot be
     blamed for a ceiling its raters set.
 
     Both panels index rows on (model, metric) rather than on the model name, because the same
@@ -1160,7 +1173,7 @@ def _summary(rank_results: pd.DataFrame, pair_results: pd.DataFrame) -> dict:
 
 # Bin edges for the accuracy-against-gap curve. The last edge exceeds the 0 to 1 rating
 # range so the top bin is closed.
-GAP_BINS = [0.0, 0.05, 0.10, 0.20, 0.30, 0.50, 1.01]
+GAP_BINS = [0.0, 0.05, 0.10, 0.20, 0.30, 0.50, 1.50]
 
 
 def plot_category_dumbbell(per_category: pd.DataFrame, out_dir) -> None:
@@ -1300,8 +1313,8 @@ def plot_accuracy_by_gap(per_pair: dict, out_dir) -> None:
     axis.set_xlabel(
         "Gap in human typicality between the two concepts of a pair,  | τ(a) − τ(b) |\n"
         "τ compacts a concept's pairwise similarity judgments into a single typicality "
-        "score:\naveraged over raters, then over its category co-members, then min-max "
-        "scaled\nwithin the category, so 0 is its least and 1 its most typical member",
+        "score:\naveraged over raters, then over its category co-members, on the 1 to 7 "
+        "rating scale",
         fontsize=9)
     axis.set_ylabel("Pairwise ranking accuracy")
     axis.set_xlim(GAP_BINS[0], GAP_BINS[-1])
@@ -1785,7 +1798,7 @@ def pair_partials(table: pd.DataFrame, metrics: list, with_text: bool = True,
 #   dendrograms/  agglomerative hierarchical clustering of the LAYER PROFILES, which asks
 #                 what nested grouping the depth distributions produce
 #   linkgraphs/   the node-link concept graph of Figure 4 of Fedzechkina's ExpertLens paper
-#                 (temp_docs/ExpertLens paper-Fedzechkina.pdf), one node per concept with
+#                 (temp_docs/thesis/cited_papers/fedzechkina2025expertlens.pdf), one node per concept with
 #                 edge thickness carrying a pairwise similarity, drawn once on the expert-SET
 #                 Jaccard the paper uses and once on the layer-PROFILE agreement this
 #                 pipeline uses elsewhere, so the two geometries can be read side by side
@@ -3137,6 +3150,521 @@ def execute_study_d_depth_resolved_overlap(scope, concept_metadata: pd.DataFrame
     plot_overlap_by_depth(curve, by_block, jaccard_rho, out_dir / "overlap_by_depth.png")
 
 
+# --- study E, category decoding ------------------------------------------------------------
+
+DECODING_FOLDS = 5
+DECODING_REPEATS = 10
+DECODING_PERMUTATIONS = 1000
+DECODING_SEED = 0
+DECODING_C = 1.0
+DECODING_JOBS = -1
+CONFOUND_KNOTS = 5
+COUNT_STRATUM = 5
+MIN_SUBLAYER_COVERAGE = 0.9
+WHOLE_MODEL = "whole_model"
+DECODING_FEATURES = {"profile": "Depth profile", "profile_raw": "Depth profile, confounds kept",
+                     "confounds": "Confounds alone", "descriptors": "Center of mass and entropy",
+                     **{f"quarter_{q}": f"Quarter {q} of depth" for q in range(1, DEPTH_BANDS + 1)}}
+NULL_FEATURES = ["profile", "descriptors", *(f"quarter_{q}" for q in range(1, DEPTH_BANDS + 1))]
+
+
+class ConfoundBasis(BaseEstimator, TransformerMixin):
+    """The confound columns with the first, log expert count, as a cubic spline with knots at training quantiles."""
+
+    def __init__(self, n_knots: int = CONFOUND_KNOTS):
+        self.n_knots = n_knots
+
+    def fit(self, Z, y=None):
+        self.spline_ = SplineTransformer(n_knots=self.n_knots, degree=3, knots="quantile",
+                                         extrapolation="linear").fit(Z[:, :1])
+        return self
+
+    def transform(self, Z):
+        return np.column_stack([self.spline_.transform(Z[:, :1]), Z[:, 1:]])
+
+
+class ConfoundRegression(BaseEstimator, TransformerMixin):
+    """The leading feature columns minus their least-squares fit on the basis of the trailing confound columns,
+    fitted on the training rows only."""
+
+    def __init__(self, n_confounds: int = 3, n_knots: int = CONFOUND_KNOTS):
+        self.n_confounds = n_confounds
+        self.n_knots = n_knots
+
+    def _design(self, X):
+        return np.column_stack([np.ones(len(X)), self.basis_.transform(X[:, -self.n_confounds:])])
+
+    def fit(self, X, y=None):
+        self.basis_ = ConfoundBasis(self.n_knots).fit(X[:, -self.n_confounds:])
+        self.beta_ = np.linalg.lstsq(self._design(X), X[:, :-self.n_confounds], rcond=None)[0]
+        return self
+
+    def transform(self, X):
+        return X[:, :-self.n_confounds] - self._design(X) @ self.beta_
+
+
+def category_decoder(mode: str, n_confounds: int):
+    """L2 multinomial logistic regression on standardized features, after confound regression ("adjusted"), on the
+    features alone ("raw") or on the confound basis alone ("confounds")."""
+    first = {"adjusted": [ConfoundRegression(n_confounds)], "raw": [], "confounds": [ConfoundBasis()]}[mode]
+    return make_pipeline(*first, StandardScaler(),
+                         LogisticRegression(C=DECODING_C, class_weight="balanced", max_iter=5000))
+
+
+def cross_validated_predictions(feature_set: tuple, y: np.ndarray, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Out-of-fold predictions of one stratified split, and the test fold of every row."""
+    X, mode, n_confounds = feature_set
+    predicted, fold = np.empty(len(y), dtype=y.dtype), np.empty(len(y), dtype=int)
+    splits = StratifiedKFold(DECODING_FOLDS, shuffle=True, random_state=seed).split(X, y)
+    for k, (train, test) in enumerate(splits):
+        predicted[test] = category_decoder(mode, n_confounds).fit(X[train], y[train]).predict(X[test])
+        fold[test] = k
+    return predicted, fold
+
+
+def decode(feature_set: tuple, y: np.ndarray, seeds) -> dict:
+    """Balanced accuracy of the pooled predictions of every repetition and of every test fold, with the predictions."""
+    pooled, per_fold, predictions = [], [], []
+    for seed in seeds:
+        predicted, fold = cross_validated_predictions(feature_set, y, seed)
+        pooled.append(balanced_accuracy_score(y, predicted))
+        per_fold.append([balanced_accuracy_score(y[fold == k], predicted[fold == k]) for k in range(DECODING_FOLDS)])
+        predictions.append(predicted)
+    return {"pooled": np.array(pooled), "per_fold": np.array(per_fold), "predictions": np.array(predictions)}
+
+
+def _permuted_scores(feature_sets: list, y: np.ndarray, seeds) -> list:
+    """Mean pooled balanced accuracy of every feature set under one reassignment of the labels."""
+    return [float(np.mean([balanced_accuracy_score(y, cross_validated_predictions(feature_set, y, seed)[0])
+                           for seed in seeds])) for feature_set in feature_sets]
+
+
+def count_strata(log_counts: np.ndarray, size: int = COUNT_STRATUM) -> np.ndarray:
+    """The stratum of every member, consecutive runs of size members in increasing order of expert count."""
+    strata = np.empty(len(log_counts), dtype=int)
+    strata[np.argsort(log_counts, kind="stable")] = np.arange(len(log_counts)) // size
+    return strata
+
+
+def stratified_permutation(y: np.ndarray, strata: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """The labels reassigned at random within each stratum."""
+    permuted = y.copy()
+    for stratum in np.unique(strata):
+        rows = np.flatnonzero(strata == stratum)
+        permuted[rows] = y[rng.permutation(rows)]
+    return permuted
+
+
+def permutation_null(feature_sets: list, y: np.ndarray, seeds, strata: np.ndarray,
+                     n_permutations: int = DECODING_PERMUTATIONS, seed: int = DECODING_SEED) -> np.ndarray:
+    """The whole repeated cross-validation rerun on labels reassigned within strata of expert count,
+    (n_permutations, n feature sets), every feature set scored on the same reassignments."""
+    rng = np.random.default_rng(seed)
+    labels = [stratified_permutation(y, strata, rng) for _ in range(n_permutations)]
+    scores = Parallel(n_jobs=DECODING_JOBS)(delayed(_permuted_scores)(feature_sets, permuted, seeds)
+                                            for permuted in labels)
+    return np.array(scores, dtype=float).reshape(n_permutations, len(feature_sets))
+
+
+def decoding_counts(expert_df: pd.DataFrame, concepts: list) -> tuple[dict, int]:
+    """Each concept's expert count per block, (n concepts, n blocks), for the whole model and then each sub-layer
+    type in decreasing order of its expert count."""
+    blocks, n_blocks = block_coordinates(expert_df)
+    row = pd.Index(concepts).get_indexer(expert_df["concept"].astype(str))
+    names = pd.Series(expert_df["layer_name"].cat.categories.astype(str)).str.extract(r"^\d+\.L\.\d+\.(.+)$")[0]
+    sublayer = names.to_numpy()[expert_df["layer_name"].cat.codes.to_numpy()]
+    keep = row >= 0
+
+    def tally(mask):
+        counts = np.zeros((len(concepts), n_blocks))
+        np.add.at(counts, (row[mask], blocks[mask]), 1)
+        return counts
+
+    counts = {WHOLE_MODEL: tally(keep)}
+    for name in pd.Series(sublayer[keep]).dropna().value_counts().index:
+        counts[name] = tally(keep & (sublayer == name))
+    return counts, n_blocks
+
+
+def concept_confounds(members: pd.DataFrame, tokens: pd.DataFrame, frequency_column: str | None
+                      ) -> tuple[np.ndarray, list]:
+    """The confounds every representation shares, the token count and the training-corpus frequency of each
+    member where available, NaN where a member lacks one, with their names."""
+    columns, names = [], []
+    if not tokens.empty:
+        columns.append(members["concept"].map(tokens["n_tokens"]).to_numpy(dtype=float))
+        names.append("n_tokens")
+    if frequency_column and frequency_column in members:
+        columns.append(members[frequency_column].to_numpy(dtype=float))
+        names.append(frequency_column)
+    return (np.column_stack(columns) if columns else np.empty((len(members), 0))), names
+
+
+def profile_descriptors(profiles: np.ndarray) -> np.ndarray:
+    """Centre of mass of each profile on depth scaled to 0..1 and its entropy over the log of the block count."""
+    n_blocks = profiles.shape[1]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        entropy = -np.where(profiles > 0, profiles * np.log(profiles), 0).sum(axis=1) / np.log(n_blocks)
+    return np.column_stack([profiles @ (np.arange(n_blocks) / (n_blocks - 1)), entropy])
+
+
+def representation_features(counts: np.ndarray, shared: np.ndarray, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The block profile of the given rows and their confounds, log expert count first."""
+    totals = counts[rows].sum(axis=1)
+    return counts[rows] / totals[:, None], np.column_stack([np.log(totals), shared[rows]])
+
+
+def activation_patterns(feature_set: tuple, y: np.ndarray) -> np.ndarray:
+    """Haufe et al.'s activation pattern of every category over the decoder's features, fitted on all rows,
+    (n features, n categories)."""
+    X, mode, n_confounds = feature_set
+    decoder = category_decoder(mode, n_confounds).fit(X, y)
+    standardized = decoder[:-1].transform(X)
+    weights = decoder[-1].coef_
+    scores = standardized @ weights.T
+    return np.cov(standardized, rowvar=False) @ weights.T @ np.linalg.pinv(np.cov(scores, rowvar=False))
+
+
+def _accuracy_row(name: str, result: dict, null: np.ndarray | None, **extra) -> dict:
+    """One feature set's balanced accuracy over the repetitions with its permutation null when it has one."""
+    ba = float(result["pooled"].mean())
+    row = {"features": name, "ba": ba, "ba_sd": float(result["pooled"].std(ddof=1)),
+           "ba_min": float(result["pooled"].min()), "ba_max": float(result["pooled"].max())}
+    if null is not None and len(null):
+        row |= {"null_mean": float(null.mean()), "null_p95": float(np.percentile(null, 95)),
+                "p": upper_permutation_p(ba, null), "selectivity": ba - float(null.mean())}
+    return row | extra
+
+
+def _repetition_rows(table: str, representation: str, features: str, result: dict) -> list:
+    """The pooled balanced accuracy of every repetition, as rows."""
+    return [{"table": table, "representation": representation, "features": features, "repetition": r, "ba": ba}
+            for r, ba in enumerate(result["pooled"])]
+
+
+def _fold_rows(table: str, representation: str, features: str, result: dict) -> list:
+    """The balanced accuracy of every test fold of every repetition, as rows."""
+    return [{"table": table, "representation": representation, "features": features, "repetition": r, "fold": k,
+             "ba": ba} for r, folds in enumerate(result["per_fold"]) for k, ba in enumerate(folds)]
+
+
+def paired_fold_test(result: dict, reference: dict) -> dict:
+    """Mean fold-level difference of a feature set from a reference on the same splits, with the corrected
+    resampled t and its p."""
+    difference = (result["per_fold"] - reference["per_fold"]).ravel()
+    t, p = corrected_resampled_t(difference, 1 / (DECODING_FOLDS - 1))
+    return {"mean_difference": float(difference.mean()), "t": t, "p": p}
+
+
+def _category_floor(y: np.ndarray) -> int:
+    """Members of the smallest category."""
+    return int(np.bincount(y).min()) if len(y) else 0
+
+
+def decode_whole_model(counts: np.ndarray, shared: np.ndarray, rows: np.ndarray, y: np.ndarray, n_blocks: int,
+                       seeds, n_permutations: int) -> dict:
+    """Every feature set of the whole model on its own usable members, the null of the profile, the descriptors
+    and the four quarters, the confusion counts and the activation patterns."""
+    profiles, confounds = representation_features(counts, shared, rows)
+    k = confounds.shape[1]
+    bands = depth_bands(np.arange(n_blocks), n_blocks)
+    sets = {"profile": (np.hstack([profiles, confounds]), "adjusted", k),
+            "profile_raw": (profiles, "raw", k),
+            "confounds": (confounds, "confounds", k),
+            "descriptors": (np.hstack([profile_descriptors(profiles), confounds]), "adjusted", k),
+            **{f"quarter_{q + 1}": (np.hstack([profiles[:, bands == q], confounds]), "adjusted", k)
+               for q in range(DEPTH_BANDS)}}
+    results = {name: decode(feature_set, y, seeds) for name, feature_set in sets.items()}
+    null = permutation_null([sets[name] for name in NULL_FEATURES], y, seeds, count_strata(confounds[:, 0]),
+                            n_permutations)
+    nulls = dict(zip(NULL_FEATURES, null.T))
+    quarters = [f"quarter_{q}" for q in range(1, DEPTH_BANDS + 1)]
+    null_max = null[:, [NULL_FEATURES.index(q) for q in quarters]].max(axis=1)
+    rows_out = []
+    for name, result in results.items():
+        extra = {"n_concepts": len(y), "n_features": sets[name][0].shape[1] - (k if sets[name][1] == "adjusted" else 0)}
+        if name in quarters:
+            blocks = np.flatnonzero(bands == quarters.index(name))
+            extra |= {"first_block": int(blocks[0]), "last_block": int(blocks[-1])}
+            if len(null_max):
+                extra |= {"null_max_p95": float(np.percentile(null_max, 95)),
+                          "p_max": upper_permutation_p(result["pooled"].mean(), null_max)}
+        if name != "profile":
+            extra |= {f"{key}_vs_profile": value for key, value in paired_fold_test(result, results["profile"]).items()}
+        rows_out.append(_accuracy_row(name, result, nulls.get(name), **extra))
+    accuracy = pd.DataFrame(rows_out)
+    accuracy.insert(1, "label", accuracy["features"].map(DECODING_FEATURES))
+    confusion = np.zeros((y.max() + 1, y.max() + 1))
+    for predicted in results["profile"]["predictions"]:
+        np.add.at(confusion, (y, predicted), 1)
+    return {"accuracy": accuracy, "results": results, "null": nulls, "null_max": null_max,
+            "confusion": confusion, "patterns": activation_patterns(sets["profile"], y)[:n_blocks]}
+
+
+def compare_sublayers(counts: dict, shared: np.ndarray, usable: dict, y_all: np.ndarray, seeds,
+                      n_permutations: int, reuse: tuple | None = None) -> dict:
+    """The whole model and every sub-layer type covering enough of its members, decoded on identical members and
+    splits, each against the permutation null and against each other with the corrected resampled t."""
+    whole = usable[WHOLE_MODEL]
+    covered = [name for name in counts if name != WHOLE_MODEL
+               and (usable[name] & whole).sum() >= MIN_SUBLAYER_COVERAGE * whole.sum()]
+    left_out = [name for name in counts if name != WHOLE_MODEL and name not in covered]
+    rows = whole.copy()
+    for name in covered:
+        rows &= usable[name]
+    y = y_all[rows]
+    representations = [WHOLE_MODEL, *covered]
+    sets, results, extra, strata = {}, {}, {}, {}
+    for name in representations:
+        profiles, confounds = representation_features(counts[name], shared, rows)
+        k = confounds.shape[1]
+        sets[name] = (np.hstack([profiles, confounds]), "adjusted", k)
+        strata[name] = count_strata(confounds[:, 0])
+        extra[name] = {"ba_raw": decode((profiles, "raw", k), y, seeds)["pooled"].mean(),
+                       "ba_confounds": decode((confounds, "confounds", k), y, seeds)["pooled"].mean(),
+                       "median_experts": float(np.median(counts[name][rows].sum(axis=1)))}
+    reused = reuse is not None and np.array_equal(rows, reuse[0])
+    to_null = [name for name in representations if not (reused and name == WHOLE_MODEL)]
+    for name in representations:
+        results[name] = reuse[1] if reused and name == WHOLE_MODEL else decode(sets[name], y, seeds)
+    nulls = {name: permutation_null([sets[name]], y, seeds, strata[name], n_permutations)[:, 0] for name in to_null}
+    if reused:
+        nulls[WHOLE_MODEL] = reuse[2]
+    table = pd.DataFrame([_accuracy_row(name, results[name], nulls[name], n_concepts=int(rows.sum()), **extra[name])
+                          for name in representations]).rename(columns={"features": "representation"})
+    table.insert(1, "label", table["representation"].map(lambda name: "Whole model" if name == WHOLE_MODEL
+                                                         else SUBLAYER_NAMES.get(name, name)))
+    if "p" in table:
+        table["p_holm"] = holm(table["p"])
+    tests = []
+    for family, pairs in (("against the whole model", [(WHOLE_MODEL, name) for name in covered]),
+                          ("between sub-layers", list(itertools.combinations(covered, 2)))):
+        family_rows = []
+        for a, b in pairs:
+            family_rows.append({"family": family, "representation_a": a, "representation_b": b,
+                                **paired_fold_test(results[b], results[a])})
+        if family_rows:
+            family_frame = pd.DataFrame(family_rows)
+            family_frame["p_holm"] = holm(family_frame["p"])
+            tests.append(family_frame)
+    return {"table": table, "tests": pd.concat(tests, ignore_index=True) if tests else pd.DataFrame(),
+            "results": results, "rows": rows, "left_out": left_out}
+
+
+def execute_study_e_category_decoding(scope, concept_metadata: pd.DataFrame, tokens: pd.DataFrame,
+                                      frequency_column: str | None, module_out_dir, sublayer_sweep: bool = True,
+                                      n_permutations: int = DECODING_PERMUTATIONS) -> dict:
+    """Study E: decode each member's category from its block profile with the confounds regressed out inside the
+    training folds, the whole model first, then every sub-layer type on identical members and splits."""
+    if not scope.is_whole_model:
+        return {}
+    log.info(f"  [{scope.label}] Study E: category decoding...")
+    started = time.time()
+    members = concept_metadata[(concept_metadata["abstraction_level"] == 2)
+                               & concept_metadata["category"].notna()].reset_index(drop=True)
+    counts, n_blocks = decoding_counts(scope.expert_df, members["concept"].astype(str).tolist())
+    shared, shared_names = concept_confounds(members, tokens, frequency_column)
+    if len(shared_names) < 2:
+        log.warning(f"  [{scope.label}] Study E: only {['log expert count', *shared_names]} as confounds, "
+                    f"the token table or the frequency column {frequency_column!r} is missing.")
+    finite = np.isfinite(shared).all(axis=1)
+    usable = {name: (table.sum(axis=1) >= MIN_PROFILE_EXPERTS) & finite for name, table in counts.items()}
+    categories = sorted(members["category"].unique())
+    y_all = members["category"].map({c: i for i, c in enumerate(categories)}).to_numpy()
+    rows = usable[WHOLE_MODEL]
+    y = y_all[rows]
+    if len(np.unique(y)) < len(categories) or _category_floor(y) < DECODING_FOLDS:
+        log.warning(f"  [{scope.label}] Skipping Study E: a category keeps fewer than {DECODING_FOLDS} members "
+                    f"with {MIN_PROFILE_EXPERTS} or more experts.")
+        return {}
+    out_dir = study_dir(module_out_dir, "E")
+    seeds = range(DECODING_REPEATS)
+    whole = decode_whole_model(counts[WHOLE_MODEL], shared, rows, y, n_blocks, seeds, n_permutations)
+    whole["accuracy"].insert(0, "confounds_used", ", ".join(["log_expert_count", *shared_names]))
+    save_dataframe(whole["accuracy"], out_dir / "decoding_accuracy.csv")
+    repetitions = [row for name, result in whole["results"].items()
+                   for row in _repetition_rows("whole_model", WHOLE_MODEL, name, result)]
+    folds = [row for name, result in whole["results"].items()
+             for row in _fold_rows("whole_model", WHOLE_MODEL, name, result)]
+    nulls = pd.DataFrame({"permutation": np.arange(len(whole["null_max"])), **whole["null"],
+                          "quarter_max": whole["null_max"]})
+    confusion = pd.DataFrame([{"category": categories[a], "predicted": categories[b], "count": int(whole["confusion"][a, b]),
+                               "proportion": whole["confusion"][a, b] / whole["confusion"][a].sum()}
+                              for a in range(len(categories)) for b in range(len(categories))])
+    patterns = pd.DataFrame([{"block": block, "category": category, "pattern": whole["patterns"][block, c]}
+                             for block in range(n_blocks) for c, category in enumerate(categories)])
+    save_dataframe(confusion, out_dir / "decoding_confusion.csv")
+    save_dataframe(patterns, out_dir / "decoding_patterns.csv")
+    indexed = whole["accuracy"].set_index("features")
+    profile, descriptors = indexed.loc["profile"], indexed.loc["descriptors"]
+    log.info(f"  [{scope.label}] Study E: depth profile decodes the category at balanced accuracy {profile.ba:.3f} "
+             f"on {int(rows.sum())} members (count-stratified null mean {profile.get('null_mean', np.nan):.3f}, "
+             f"95th percentile {profile.get('null_p95', np.nan):.3f}, p {profile.get('p', np.nan):.4f}), the centre "
+             f"of mass and entropy {descriptors.ba:.3f} (t = {descriptors.t_vs_profile:.2f}, "
+             f"p = {descriptors.p_vs_profile:.4f} against the profile).")
+
+    sublayers = {}
+    if sublayer_sweep and len(counts) > 2:
+        sublayers = compare_sublayers(counts, shared, usable, y_all, seeds, n_permutations,
+                                      reuse=(rows, whole["results"]["profile"], whole["null"]["profile"]))
+        if sublayers["left_out"]:
+            log.info(f"  [{scope.label}] Study E: {', '.join(sublayers['left_out'])} left out of the sub-layer "
+                     f"comparison, below {MIN_SUBLAYER_COVERAGE:.0%} of the whole model's members.")
+        if _category_floor(y_all[sublayers["rows"]]) < DECODING_FOLDS:
+            log.warning(f"  [{scope.label}] Study E: the sub-layer comparison is skipped, a category keeps fewer "
+                        f"than {DECODING_FOLDS} members usable in every sub-layer.")
+            sublayers = {}
+    if sublayers:
+        save_dataframe(sublayers["table"], out_dir / "sublayer_decoding.csv")
+        save_dataframe(sublayers["tests"], out_dir / "sublayer_decoding_tests.csv")
+        for name, result in sublayers["results"].items():
+            repetitions += _repetition_rows("sublayers", name, "profile", result)
+            folds += _fold_rows("sublayers", name, "profile", result)
+        best = sublayers["table"].sort_values("ba", ascending=False).iloc[0]
+        log.info(f"  [{scope.label}] Study E: sub-layer comparison on {int(sublayers['rows'].sum())} members, "
+                 f"highest balanced accuracy {best.ba:.3f} ({best.label}).")
+    save_dataframe(pd.DataFrame(repetitions), out_dir / "decoding_repetitions.csv")
+    save_dataframe(pd.DataFrame(folds), out_dir / "decoding_folds.csv")
+    save_dataframe(nulls, out_dir / "decoding_null.csv")
+    plot_category_decoding(whole["accuracy"], sublayers.get("table", pd.DataFrame()), pd.DataFrame(repetitions),
+                           len(categories), out_dir / "category_decoding.png")
+    plot_decoding_patterns(patterns, whole["accuracy"], out_dir / "decoding_patterns.png")
+    plot_decoding_confusion(confusion, out_dir / "decoding_confusion.png")
+    log.info(f"  [{scope.label}] Study E done in {time.time() - started:.0f} s.")
+    return {"accuracy": whole["accuracy"], "sublayers": sublayers.get("table"), "tests": sublayers.get("tests")}
+
+
+SUBLAYER_GROUP_COLORS = {"mlp": SERIES_COLORS["secondary"], "attn": SERIES_COLORS["accent"]}
+
+
+def _representation_color(name: str) -> str:
+    """Primary for the whole model, one color for feed-forward and one for attention sub-layers."""
+    if name == WHOLE_MODEL:
+        return SERIES_COLORS["primary"]
+    return SUBLAYER_GROUP_COLORS["mlp" if name.startswith("mlp") else "attn"]
+
+
+def plot_category_decoding(accuracy: pd.DataFrame, sublayers: pd.DataFrame, repetitions: pd.DataFrame,
+                           n_categories: int, path, print_width: float = None, xlim: tuple = None) -> None:
+    """Balanced accuracy of every whole-model feature set and of every sub-layer, repetitions as dots, the
+    permutation null up to its 95th percentile shaded, panels stacked in print."""
+    printing = print_width is not None
+    panels = [("whole_model", accuracy.assign(name=accuracy["features"]), "Whole model, feature sets")]
+    if not sublayers.empty:
+        panels.append(("sublayers", sublayers.assign(name=sublayers["representation"]), "Whole model and sub-layers"))
+    n_rows = [len(frame) for _, frame, _ in panels]
+    dot, mean_size = (8, 26) if printing else (18, 60)
+    shape, size = (((len(panels), 1), (print_width, sum(0.22 * n + 0.7 for n in n_rows))) if printing
+                   else ((1, len(panels)), (5.2 * len(panels), 0.42 * max(n_rows) + 1.4)))
+    top = max(accuracy["ba_max"].max(), sublayers["ba_max"].max() if not sublayers.empty else 0)
+    with print_style(printing):
+        fig, axes = plt.subplots(*shape, squeeze=False, figsize=size,
+                                 gridspec_kw={"height_ratios": n_rows} if printing else None)
+        for axis, (table, frame, title) in zip(axes.ravel(), panels):
+            for y, row in enumerate(frame.itertuples()):
+                if table == "whole_model":
+                    color = SERIES_COLORS["muted"] if row.name == "confounds" else SERIES_COLORS["primary"]
+                    values = repetitions[(repetitions.table == table) & (repetitions.features == row.name)].ba
+                else:
+                    color = _representation_color(row.name)
+                    values = repetitions[(repetitions.table == table) & (repetitions.representation == row.name)].ba
+                if np.isfinite(getattr(row, "null_p95", np.nan)):
+                    axis.fill_betweenx([y - 0.32, y + 0.32], 0, row.null_p95, color=SERIES_COLORS["band"],
+                                       linewidth=0, zorder=0)
+                axis.scatter(values, y + np.linspace(-0.18, 0.18, len(values)), s=dot, color=color, alpha=0.35,
+                             linewidth=0, zorder=2)
+                axis.scatter([row.ba], [y], s=mean_size, color=color, edgecolor="white", linewidth=0.6, zorder=3)
+            axis.axvline(1 / n_categories, color=DETAIL_COLOR, linestyle="--", linewidth=0.8, zorder=1)
+            axis.set_yticks(range(len(frame)))
+            axis.set_yticklabels(frame["label"])
+            axis.set_ylim(len(frame) - 0.5, -0.5)
+            axis.set_xlim(*(xlim or (0, min(1.0, top + 0.05))))
+            axis.set_xlabel("Balanced accuracy")
+            axis.set_title(title)
+        handles = [Line2D([], [], marker="o", linestyle="", color=SERIES_COLORS["primary"], markersize=6,
+                          markeredgecolor="white", label="Mean over repetitions"),
+                   Line2D([], [], marker="o", linestyle="", color=SERIES_COLORS["primary"], alpha=0.35, markersize=4,
+                          label="Repetitions"),
+                   plt.Rectangle((0, 0), 1, 1, color=SERIES_COLORS["band"], label="Permutation null to its 95th percentile"),
+                   Line2D([], [], color=DETAIL_COLOR, linestyle="--", linewidth=0.8, label=f"Chance, 1/{n_categories}")]
+        if not printing:
+            set_suptitle(fig, "Category decoded from the depth profile, balanced accuracy over repeated "
+                              "stratified five-fold cross-validation")
+        fig.tight_layout()
+        legend_below(list(axes.ravel()), handles, [h.get_label() for h in handles], ncol=2 if printing else 4)
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
+def plot_decoding_patterns(patterns: pd.DataFrame, accuracy: pd.DataFrame, path, print_width: float = None) -> None:
+    """Balanced accuracy of each quarter of depth over its blocks, above the activation pattern of every category
+    over the blocks."""
+    printing = print_width is not None
+    grid = patterns.pivot(index="category", columns="block", values="pattern")
+    n_blocks = grid.shape[1]
+    quarters = accuracy[accuracy["features"].str.startswith("quarter_")]
+    with print_style(printing):
+        fig, (top, bottom) = plt.subplots(2, 1, sharex=True, figsize=(print_width or 9.0, 3.6 if printing else 5.6),
+                                          gridspec_kw={"height_ratios": [1, 2.2]}, layout="constrained")
+        for row in quarters.itertuples():
+            top.plot([row.first_block - 0.45, row.last_block + 0.45], [row.ba, row.ba], color=SERIES_COLORS["primary"],
+                     linewidth=2.0, solid_capstyle="butt")
+        if "null_max_p95" in quarters and quarters["null_max_p95"].notna().any():
+            top.axhline(quarters["null_max_p95"].iloc[0], color=DETAIL_COLOR, linestyle=":", linewidth=0.9,
+                        label="95th percentile of the maximum over quarters under the null")
+            if not printing:
+                top.legend(loc="lower right", frameon=False)
+        top.axhline(1 / grid.shape[0], color=DETAIL_COLOR, linestyle="--", linewidth=0.8)
+        top.set_ylabel("Balanced\naccuracy")
+        top.set_ylim(0, max(0.3, quarters["ba"].max() + 0.05))
+        limit = float(np.nanmax(np.abs(grid.to_numpy())))
+        image = bottom.imshow(grid.to_numpy(), aspect="auto", cmap=DIVERGING_CMAP, vmin=-limit, vmax=limit,
+                              interpolation="nearest")
+        bottom.grid(False)
+        bottom.set_yticks(range(len(grid)))
+        bottom.set_yticklabels(grid.index)
+        bands = depth_bands(np.arange(n_blocks), n_blocks)
+        for axis in (top, bottom):
+            for block in np.flatnonzero(np.diff(bands)) + 1:
+                axis.axvline(block - 0.5, color=SERIES_COLORS["band"] if axis is top else "white", linewidth=1.0,
+                             zorder=0 if axis is top else 3)
+        bottom.set_xticks(range(0, n_blocks, 1 if n_blocks <= 12 else 3))
+        bottom.set_xlabel("Block, rules between quarters of depth")
+        colorbar = fig.colorbar(image, ax=[top, bottom], fraction=0.05, pad=0.02)
+        colorbar.set_label("Activation pattern")
+        if not printing:
+            set_title(top, "Where in depth the category is decoded",
+                      "balanced accuracy of each quarter of depth, and the activation pattern of every category")
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
+def plot_decoding_confusion(confusion: pd.DataFrame, path, print_width: float = None) -> None:
+    """Share of each category's held-out predictions given to every category, pooled over the repetitions."""
+    printing = print_width is not None
+    grid = confusion.pivot(index="category", columns="predicted", values="proportion")
+    with print_style(printing):
+        side = print_width or 6.0
+        fig, axis = plt.subplots(figsize=(side, side * 0.85))
+        axis.imshow(grid.to_numpy(), cmap=DENSITY_CMAP, vmin=0, vmax=1)
+        axis.grid(False)
+        for (a, b), value in np.ndenumerate(grid.to_numpy()):
+            axis.text(b, a, f"{100 * value:.0f}", ha="center", va="center", fontsize=NOTE_SIZE,
+                      color="white" if value > 0.5 else DETAIL_COLOR)
+        axis.set_xticks(range(grid.shape[1]))
+        axis.set_xticklabels(grid.columns, rotation=45, ha="right")
+        axis.set_yticks(range(grid.shape[0]))
+        axis.set_yticklabels(grid.index)
+        axis.set_xlabel("Predicted category")
+        axis.set_ylabel("True category")
+        if not printing:
+            set_title(axis, "Which categories the depth profile confuses",
+                      "percentage of each category's held-out predictions, pooled over the repetitions")
+        fig.tight_layout()
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
 def _run_axis_sensitivity(scope, concept_metadata: pd.DataFrame, dir_a, dir_b) -> None:
     """The one robustness line of the axis decision: the jaccard and jaccard_profile cells
     re-fitted with profiles on the FLAT layer axis, label-word reference. Written once, at
@@ -3177,7 +3705,8 @@ def _concept_tokens(architecture: str | None) -> pd.DataFrame:
 
 def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame,
                                            model_dir, axis_sensitivity: bool = False,
-                                           probing_sentences_dir=None, architecture: str | None = None
+                                           probing_sentences_dir=None, architecture: str | None = None,
+                                           frequency_corpus: str | None = None, sublayer_sweep: bool = True
                                            ) -> tuple[pd.DataFrame, dict]:
     """Execute Module 5: human-typicality ranking (Study A) and human pair-similarity
     regression (Study B) over one generated feature grid, then unsupervised clustering and
@@ -3206,6 +3735,10 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
     flat layer axis, whole-model scope at REFERENCE_AP only, writing axis_sensitivity.csv
     into each study folder.
 
+    Study E, whole-model scope only, decodes each member's category from its block profile
+    with the confounds of frequency_corpus, and with sublayer_sweep compares every sub-layer
+    type on the same members and splits.
+
     Returns (rank_results, summary_row).
     """
     out_dir = scope_out_dir(model_dir, scope)
@@ -3214,6 +3747,7 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
     per_category, pair_per_category = empty, empty
     text = text_similarity_frame(probing_sentences_dir, list(concept_metadata["concept"]))
     tokens = _concept_tokens(architecture)
+    frequency_column = FREQUENCY_CORPORA[frequency_corpus][0] if frequency_corpus else None
     if text is None and scope.is_whole_model:
         log.info(f"  [{scope.label}] No probing_sentences_dir, the text cells and text controls are left out.")
 
@@ -3224,6 +3758,7 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
         log.warning(f"  [{scope.label}] Studies A and B skipped: the design frame is empty. "
                     f"Study C still runs, it reads scope.expert_df directly.")
         clustering = execute_study_c_concept_structure(scope, concept_metadata, out_dir, tokens=tokens)
+        execute_study_e_category_decoding(scope, concept_metadata, tokens, frequency_column, out_dir, sublayer_sweep)
         return empty, scope_summary_row(scope, n_concepts=0, n_concepts_pair_study=0,
                                         **_summary(empty, empty), **clustering)
 
@@ -3308,6 +3843,8 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
 
     if axis_sensitivity and scope.is_whole_model:
         _run_axis_sensitivity(scope, concept_metadata, dir_a, dir_b)
+
+    execute_study_e_category_decoding(scope, concept_metadata, tokens, frequency_column, out_dir, sublayer_sweep)
 
     return rank_results, scope_summary_row(scope, n_concepts=len(study_a),
                                            n_concepts_pair_study=len(study_b),

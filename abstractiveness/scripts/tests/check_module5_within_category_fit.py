@@ -10,6 +10,9 @@ Checks:
   3. x constant inside one category still gives finite predictions.
   4. evaluate_ranker's ridge baseline is invariant to one constant per category added to the
      feature, and the ranker's fold weights come back as held_out_category, feature, weight.
+  5. The ranker reads within-category rank scores: a strictly increasing transformation of two
+     features, with a different scale in every category, leaves its accuracy, its per-category
+     accuracies and its fold weights unchanged.
 
 Usage, from scripts/:
     python tests/check_module5_within_category_fit.py
@@ -65,8 +68,17 @@ def checks(failures: list) -> str:
         scores["regression_accuracy"], shifted_scores["regression_accuracy"])
     assert set(ranker_weights.columns) == {"held_out_category", "feature", "weight"}, ranker_weights.columns
     assert len(ranker_weights) == 5, ranker_weights
+
+    two = np.column_stack([per_concept_features[:, 0], rng.normal(size=len(c))])
+    bent = np.exp(0.7 * two) * rng.uniform(0.2, 30.0, size=(5, 2))[c]
+    plain, plain_detail, _, plain_weights = evaluate_ranker(two, design, pairs, gap, ["f", "g"])
+    curved, curved_detail, _, curved_weights = evaluate_ranker(bent, design, pairs, gap, ["f", "g"])
+    assert plain["accuracy"] == curved["accuracy"], (plain["accuracy"], curved["accuracy"])
+    assert plain_detail["accuracy"].equals(curved_detail["accuracy"]), "per-category accuracies moved"
+    assert np.allclose(plain_weights.weight, curved_weights.weight), "the ranker read the raw scale"
     return (f"x weight positive in 5 of 5 folds, rho_W {rho:.3f}, shift invariant, constant category "
-            f"finite, ridge accuracy {scores['regression_accuracy']:.3f} under category offsets")
+            f"finite, ridge accuracy {scores['regression_accuracy']:.3f} under category offsets, ranker accuracy "
+            f"{plain['accuracy']:.3f} unchanged by a monotone rescaling per category")
 
 
 if __name__ == "__main__":
