@@ -6,7 +6,7 @@ Every number the pipeline produces is model-derived except four, and those four 
 
 It is the counterpart of module 1's *From responses to expert sets*, which documents the other half of the provenance chain, namely how sentences become responses and responses become expert sets. That part starts from a word list and takes it forward. This page ends where that one begins.
 
-Two stimulus sets exist in the repository. The **Richie-HSJ** set (206 concepts over 205 distinct words) is the one both models are currently run on and is the subject of most of this page. The older **150-concept** set (164 words) is **legacy**: it is documented in the last section for completeness, since the legacy results tables cited across the module pages come from it.
+Two stimulus sets exist in the repository. The **Richie-HSJ** set (206 concepts over 205 distinct words) is the one both models are currently run on and is the subject of most of this page. The older **150-concept** set (164 words) is **legacy**: it is documented in the last section for completeness.
 
 ## 1. Source materials at a glance
 
@@ -86,7 +86,7 @@ Pair counts are exactly $\binom{n}{2}$ for each category's membership, so the fi
 
 **Sanity checks on the loaded ratings.** Verified by inspection rather than assumed. Mean ratings span 1.09 to 6.61. The highest are `gloves`/`mittens` at 6.61 and `educator`/`teacher` at 6.60, and the lowest are `chess`/`running` at 1.09 and `boxing`/`fishing` at 1.13. The scale is oriented the way the docstring claims.
 
-**Noise ceiling.** `human_split_half_reliability(n_splits=200, seed=0)` estimates, per category, the reliability $R$ of the mean ratings. Subjects are split at random into halves, each half is averaged per pair, the two pair vectors are correlated by Spearman over the pairs both halves cover (splits with 10 or fewer overlapping pairs are discarded), and the mean over 200 splits is corrected from half-sample to full-sample reliability by Spearman-Brown, $R = 2\rho_{\text{half}} / (1 + \rho_{\text{half}})$. $R$ is the correlation two independent groups of raters of this size would reach with each other. A model carries none of the raters' noise, so its correlation with the mean ratings is attenuated once rather than twice, and `human_noise_ceiling` returns the largest correlation any model could achieve, $\sqrt{R}$ (README, *Noise ceiling*). Simulated raters with known true pair means on the real rating design give $R$ of 0.850 to 0.897, while the true means correlate 0.923 to 0.947 with the observed means, the square roots of $R$ (`temp_docs/human_targets_pairwise_vs_spam_2026-11-25/ceiling_simulation.py`). Until 26 November 2026 the ceiling was $R$ itself (`fixes.md`).
+**Noise ceiling.** `human_split_half_reliability(n_splits=200, seed=0)` estimates, per category, the reliability $R$ of the mean ratings. Subjects are split at random into halves, each half is averaged per pair, the two pair vectors are correlated by Spearman over the pairs both halves cover (splits with 10 or fewer overlapping pairs are discarded), and the mean over 200 splits is corrected from half-sample to full-sample reliability by Spearman-Brown, $R = 2\rho_{\text{half}} / (1 + \rho_{\text{half}})$. $R$ is the correlation two independent groups of raters of this size would reach with each other. A model carries none of the raters' noise, so its correlation with the mean ratings is attenuated once rather than twice, and `human_noise_ceiling` returns the largest correlation any model could achieve, $\sqrt{R}$ (README, *Noise ceiling*). Simulated raters with known true pair means on the real rating design give $R$ of 0.850 to 0.897, while the true means correlate 0.923 to 0.947 with the observed means, the square roots of $R$ (`temp_docs/human_targets_pairwise_vs_spam_2026-11-25/ceiling_simulation.py`).
 
 | Category | Reliability $R$ | Ceiling $\sqrt{R}$ |
 |---|---|---|
@@ -133,13 +133,13 @@ Averaging over subjects **before** averaging over partners is the step that matt
 
 The score stays on the 1 to 7 scale of the ratings and is not rounded, since three decimals would tie two members of one category. Its level also carries how cohesive the category is: averaged over a category's members it equals the category's mean pair rating, 3.08 in vegetables against 2.06 in sports. The column is therefore **compared only within a category**, and every analysis reading it works within categories, module 2 through $\rho_W$ and module 5 through within-category rank scores and its within-category pairwise ranking.
 
-**Earlier definition.** Until 18 November 2026 the score was min-max normalized within each category and rounded to three decimals, $(t_k(a) - \min_{c \in M_k} t_k(c)) / (\max_{c \in M_k} t_k(c) - \min_{c \in M_k} t_k(c))$, so 1 marked the most typical member of each category and 0 the least. The scaling is increasing within a category and the rounding tied no members, so every within-category rank, and every within-category statistic, is identical under both definitions. It changed only the pooled correlations of sections 2.4 and 2.5, which ranked members across categories and so mixed in the shape of each category's distribution, and those were removed the same day (module 2, section 2.4). `minmax_normalize_by_category` stays in `core/data_preparation/typicality_covariates.py`, marked abandoned and not called, and the metadata before the change is kept as `temp_docs/archive/metadata_Richie_HSJ_before_2026-11-18.json`.
+No min-max normalization is applied. `minmax_normalize_by_category` stays in `core/data_preparation/typicality_covariates.py`, marked abandoned and not called, and `fixes.md` records the change of scale.
 
 Coverage is 198 of 198 concepts.
 
 ### 5.2 `typicality_HSJ_spam`, the second elicitation
 
-The same family-resemblance logic applied to the arrangement data. For each subject's trial, the Euclidean distance from a word's position to every other item's position in that trial is averaged, then averaged across subjects, which is the row mean of the aggregate SpAM distance matrix. Distance is negated so that closer means more typical, and the score stays in the units of the arrangement coordinates, min-max normalized within category until 18 November 2026 like the pairwise column. Coverage is 195 of 197, missing `truck` and `van`.
+The same family-resemblance logic applied to the arrangement data. For each subject's trial, the Euclidean distance from a word's position to every other item's position in that trial is averaged, then averaged across subjects, which is the row mean of the aggregate SpAM distance matrix. Distance is negated so that closer means more typical, and the score stays in the units of the arrangement coordinates. Coverage is 195 of 197, missing `truck` and `van`.
 
 ### 5.3 `typicality`, the THINGS ratings, retired from this dataset
 
@@ -397,7 +397,7 @@ The context-only control asks whether the sentence context alone, without the co
 
 ## 11. The older 150-concept dataset (legacy)
 
-The GPT-2 runs cited as `research_plots_150_*` across the module pages use a different stimulus set, kept for continuity with the earlier results rather than for new work, and every page marks them **Legacy**: the runs were written by an earlier version of the code and are no longer kept, and the `gpt2_150` responses are no longer under `responses/`, so nothing from this set can be regenerated as the repository stands.
+The first GPT-2 runs used a different stimulus set. No module page reports their results, the runs are no longer kept and the `gpt2_150` responses are no longer under `responses/`, so nothing from this set can be regenerated as the repository stands.
 
 `assets/metadata_150.json` holds 164 entries, 17 level 1 categories (`animal`, `clothing`, `container`, `drink`, `fastener`, `food`, `furniture`, `game`, `hardware`, `headwear`, `jewelry`, `lighting`, `plant`, `tool`, `toy`, `vehicle`, `weapon`) and 147 level 2 concepts. The schema is the five original fields only, with no HSJ columns, since no pairwise similarity data exists for these words.
 

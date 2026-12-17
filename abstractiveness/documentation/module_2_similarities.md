@@ -35,7 +35,7 @@ A neuron is identified by its (layer, unit) pair because the raw `unit` column h
 
 Sections 2.1 to 2.3 are *set-based* or read the layer axis only as a set of bins to normalize over, so they are permutation-invariant and each scope runs them once, with no axis variants. Section 2.4 is mixed. Its global prototype is set-based and is fed the scope's own flat expert rows, since on a block-aggregated frame units sharing an index across different projections of one block would collapse into a single feature and inflate every prototype. Its per-layer prototypes are order-based, so in the whole-model scope they are produced twice, suffixed `_by_block` and `_by_layer`, and once unsuffixed in a sublayer scope.
 
-Each section writes one `sublayer_comparison.csv` and `.png` in its folder, one row per scope. Section 2.1 reports the pair count, the mean and median Jaccard and overlap, the mean layer-profile agreement and its $z$, and the within-category $\rho_W$ of Jaccard against layer profile. Section 2.2 reports the mean within-category and across-category Jaccard, their difference, the category-alignment ROC-AUC of the Jaccard matrix and of the default metric's agreement and $z$ matrices, and the $\rho$ of both all-pairs panels. Section 2.3 reports the pair-weighted mean $\rho_W$ of the Spearman agreement with the human ratings, for the Jaccard index, the default layer profile and the probing text, and of the Jaccard agreement with the text partialled out. Section 2.4 reports the within-category $\rho_W$ of cosine against human typicality with its p and concept count, the $\rho_W$ of human typicality against Jaccard and of Jaccard against cosine typicality, and the three rows of its partial figure. Section 2.5 reports the $\rho$ of the model's corpus frequency against expert count, its $\rho_W$ against Jaccard, overlap and human typicality, and the three rows of its partial figure. Every key reads `rho_<panel>`, where it read `r_<panel>` until 17 October 2026. The ROC-AUC columns are the density-robust ones, since they contrast pairs within a scope, and they are computed over level-2 concepts only, since category-label words have no same-category peers. With `WRITE_SUBLAYER_OUTPUTS` off, a sublayer scope computes only the default profile metric and skips the pair-level Mantel tests of sections 2.2 and 2.3, since the comparison rows report no p.
+Each section writes one `sublayer_comparison.csv` and `.png` in its folder, one row per scope. Section 2.1 reports the pair count, the mean and median Jaccard and overlap, the mean layer-profile agreement and its $z$, and the within-category $\rho_W$ of Jaccard against layer profile. Section 2.2 reports the mean within-category and across-category Jaccard, their difference, the category-alignment ROC-AUC of the Jaccard matrix and of the default metric's agreement and $z$ matrices, and the $\rho$ of both all-pairs panels. Section 2.3 reports the pair-weighted mean $\rho_W$ of the Spearman agreement with the human ratings, for the Jaccard index, the default layer profile and the probing text, and of the Jaccard agreement with the text partialled out. Section 2.4 reports the within-category $\rho_W$ of cosine against human typicality with its p and concept count, the $\rho_W$ of human typicality against Jaccard and of Jaccard against cosine typicality, and the three rows of its partial figure. Section 2.5 reports the $\rho$ of the model's corpus frequency against expert count, its $\rho_W$ against Jaccard, overlap and human typicality, and the three rows of its partial figure. Every key reads `rho_<panel>`. The ROC-AUC columns are the density-robust ones, since they contrast pairs within a scope, and they are computed over level-2 concepts only, since category-label words have no same-category peers. With `WRITE_SUBLAYER_OUTPUTS` off, a sublayer scope computes only the default profile metric and skips the pair-level Mantel tests of sections 2.2 and 2.3, since the comparison rows report no p.
 
 **The layer axis of the layer-profile measures.** Layer-profile agreement is measured on the BLOCK-AGGREGATED axis, sublayers summed within each transformer block, giving 28 bins on Qwen3 and 12 on GPT-2 in place of the flat 196 and 48. A bin is then a transformer block and nothing else, so $S$ and $z$ read as agreement in depth allocation, whereas on the flat axis a bin is a block crossed with a sublayer, since `build_layer_mapping_from_layers` numbers layers as `block * n_sublayers + sublayer_position + 1` and indices 1 to 7 are all block 0 on Qwen3, so the same quantity confounded allocating deep with allocating to a particular projection type. The block axis is also the less noisy estimator, since the plug-in entropy bias of about $(K-1)/(2 n \ln 2)$ bits falls sevenfold from $K = 196$ to $K = 28$ and, scaling as $1/n$, falls hardest on the small expert sets the $z$ column exists to protect against. Two things this change does NOT do. The Jensen-Shannon divergence sums over bins independently and never touches bin adjacency, so it is permutation invariant and neither axis measures depth in an ordered sense. What changes is what a bin MEANS and how noisily it is estimated, nothing about ordering. And every `sublayers/` scope is numerically unchanged, because aggregating a single-sublayer frame is an identity relabel, such a frame already holding exactly one layer per block. The set-based measures are untouched, since the Jaccard index reads neuron identity and never sees the layer axis as anything but part of a unit's key. The columns of `category_concept_similarity_metrics.csv` keep their existing names, `layer_profile_similarity_pct`, `layer_profile_jsd_bits` and `layer_profile_z`, since renaming this module's reporting surface was out of scope for the change.
 
@@ -49,7 +49,7 @@ $$\rho_W = \sum_{k} \frac{n_k}{N}\,\rho_k,$$
 
 with $\rho_k$ the coefficient over the $n_k$ members of category $k$ holding both values and $N = \sum_k n_k$, its p from reassigning $x$ among the members of each category. A category with fewer than three members holding both values, plus one per control, is left out. The two all-pairs rows of section 2.2 take a Mantel p instead (see there).
 
-Spearman replaced Pearson on 17 October 2026. The variables of these panels are counts, percentages capped by the sizes of two sets and averages of ratings, and their relations rise and then flatten rather than follow a line. $\rho$ reads only the order, so it is unchanged by any monotone rescaling, such as a logarithm of the expert count, and a few large values cannot steer it. On 19 October 2026 the Pearson side columns and the t-based p of `scipy.stats.spearmanr` went, and the correlations of category-relative variables moved within categories. Pooled over categories such a correlation mixes the association inside each category with differences between categories, which the variable was not built to compare, and on the concept-to-label pairs of section 2.1 the Jaccard against the layer-profile agreement reads 0.254 / 0.314 pooled against 0.373 / 0.451 within categories (nopad trees at AP 0.6, Qwen3 / GPT-2). Each panel draws the values in their own units, as deviations from the category mean for $\rho_W$, so the axes keep the scale and the distribution of the data, except a partial panel, which draws the standardised rank residuals its coefficient correlates, and the rank scores whose least-squares slope is the reported coefficient stay in the panel's CSV.
+The variables of these panels are counts, percentages capped by the sizes of two sets and averages of ratings, and their relations rise and then flatten rather than follow a line. $\rho$ reads only the order, so it is unchanged by any monotone rescaling, such as a logarithm of the expert count, and a few large values cannot steer it. Pooled over categories such a correlation mixes the association inside each category with differences between categories, which the variable was not built to compare. Each panel draws the values in their own units, as deviations from the category mean for $\rho_W$, so the axes keep the scale and the distribution of the data, except a partial panel, which draws the standardised rank residuals its coefficient correlates, and the rank scores whose least-squares slope is the reported coefficient stay in the panel's CSV.
 
 **Where the missing values come from.** The panels never generate missingness themselves, they only inherit gaps that were created upstream, and a concept can drop out of a panel for two structurally different reasons.
 
@@ -85,8 +85,6 @@ When a panel clears both bars, $\rho$, its p and the line are computed and drawn
 | n_points | int | $n$ or $N$ | Number of concepts the coefficient used, after dropping missing values and the categories too small for a within-category coefficient. |
 | n_total_relevant | int | $n_{\text{total}}$ | Fixed count of concepts that could in principle contribute to this panel (read from `concept_metadata`, independent of AP), the coverage denominator. |
 | coverage_pct | float | $100 \, n / n_{\text{total}}$ | Percentage of the relevant concepts actually retained. A correlation is only computed when `n_points >= 30` and `coverage_pct >= 75`. |
-
-The `pearson_r` and `pearson_p` columns of trees written before 19 October 2026 are **not generated by the current code**.
 
 #### The profile metric registry
 
@@ -163,12 +161,12 @@ which reaches 100 whenever one set is entirely contained in the other, regardles
 | layer_profile_jsd_bits | float | $\mathrm{JSD}(p_c,p_k)$ | Raw Jensen-Shannon divergence between the two layer profiles, in bits. |
 | layer_profile_z | float | $z(c,k)$ | Standardized excess of $S$ over the count-matched null, see below. |
 
-Example (head, first 8 columns, of `AP_0.6/2_similarities/2.1_category_concept_similarities/category_concept_similarity_metrics.csv` in `research_plots_qwen_base_richie_hsj_FINAL`):
+Example (head, first 8 columns, of `AP_0.6/2_similarities/2.1_category_concept_similarities/category_concept_similarity_metrics.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
 | concept | category | hierarchy | jaccard_pct | overlap_pct | shared_expert_units | concept_expert_units | category_expert_units |
 |---|---|---|---|---|---|---|---|
-| bed | furniture | furniture -> bed | 8.3248 | 20.2500 | 81 | 654 | 400 |
-| bench | furniture | furniture -> bench | 2.9046 | 7.0000 | 28 | 592 | 400 |
+| bed | furniture | furniture -> bed | 4.4361 | 9.0076 | 118 | 1468 | 1310 |
+| bench | furniture | furniture -> bench | 2.1322 | 4.5802 | 60 | 1564 | 1310 |
 
 Two **bar charts** plot the same table, one per metric, with each pair's `hierarchy` tick label colored in its category's color (matching the palette used by section 2.2's heatmaps), so the category blocks are readable directly from the axis:
 
@@ -195,7 +193,7 @@ The square root serves two purposes. $\sqrt{\mathrm{JSD}}$ is the Jensen-Shannon
 
 **Why Jensen-Shannon.** It is symmetric, bounded, and finite even when the two profiles have disjoint support. That last property is what rules out the alternatives: a concept holding experts in layers where its category label holds none is common, and grows more common as the AP threshold tightens, so cross-entropy and Kullback-Leibler divergence, which are infinite there and additionally asymmetric with no principled direction between a concept and a category, cannot be used. A Pearson correlation across layer bins would be dominated by the model's global density profile, which every word inherits, leaving it pinned at a high baseline with compressed range. A Spearman correlation discards magnitude and collapses into ties at strict thresholds, where most bins are empty. The histogram intersection $\sum_\ell \min(p_c[\ell], p_k[\ell])$, which is the natural distributional analogue of the overlap coefficient, carries a finite-sample bias of order $\sqrt{K/n}$ against Jensen-Shannon's $K/n$, with $K$ the number of occupied bins, because writing $\min(x,y) = \tfrac{1}{2}(x + y - |x - y|)$ shows the absolute value accumulating sampling noise rather than cancelling it. It is therefore more sensitive to expert-set size, which is the opposite of what is wanted.
 
-These are the reasons Jensen-Shannon is the **default**, and since the multi-metric extension of the profile metric registry they are no longer only arguments. The alternatives named here are now computed alongside it, so the claims about Pearson and Spearman can be read off `profile_metric_comparison.csv` rather than taken on trust, and the Results below report that both do behave as predicted.
+These are the reasons Jensen-Shannon is the **default**, and they are not only arguments. The alternatives named here are computed alongside it, so the claims about Pearson and Spearman can be read off `profile_metric_comparison.csv` rather than taken on trust, and the Results below report that both do behave as predicted.
 
 **The size control.** $\mathrm{JSD}$ on normalized profiles is scale-invariant algebraically, since multiplying every count of a word by a constant leaves $p_c$ unchanged. What survives is estimation bias: $p_c$ is a multinomial estimate from $n_c$ draws, and plug-in entropy is biased low by approximately $(K-1)/(2 n \ln 2)$ bits, so a word with few experts yields a spuriously spiky profile and an inflated divergence. This cannot be normalized away, because it is a property of the sample rather than of the quantity estimated.
 
@@ -209,7 +207,7 @@ The choice of reference set matters more than the arithmetic. A null that instea
 
 This is why $z$, not $S$, is the reading to trust. On synthetic data where every word is drawn from one shared global profile, so that no pair has any true agreement, raw $S$ still correlates with the pair's smaller expert count at Spearman 0.965, that is, it is almost purely a size readout, while $z$ cuts that dependence to 0.04 at the full 205-word population.
 
-One caveat belongs with that 0.04, and it is established in module 5 and recorded in full in that module's Limitations section. The residual is measured over the WHOLE pair population, which is the population the null is defined on, and it does not carry over to the concept-to-parent slice this module reports. On that slice the residual against the concept's own expert count is about $+0.21$ in Spearman rank correlation on GPT-2 at AP 0.5, on the flat axis and the block axis alike, $+0.2100$ over 1,576 pairs flat against $+0.2357$ block. The cause is structural rather than a defect of the axis or of the arithmetic. A concept-to-label pair is systematically asymmetric, since a category label holds a smaller expert set than most of the members, between the 1st and the 53rd percentile of the 206 words on GPT-2 at AP 0.5, and the pair's count neighbourhood is drawn from that same asymmetric family, so the null has little left to subtract. The consequence for this module is narrow but real, the $z$ column of `category_concept_similarity_metrics.csv` should not be described as size-free on the concept-to-parent population, and the weak positive $z$ reported in the Results below is a statement about depth agreement measured with a column that retains some size information.
+One caveat belongs with that 0.04. The residual is measured over the WHOLE pair population, which is the population the null is defined on, and it does not carry over to the concept-to-parent slice this module reports. On that slice of 198 pairs $z$ still correlates with the concept's own expert count, at $\rho$ $-0.02$ and $+0.19$ at AP 0.5 and $+0.24$ and $+0.15$ at AP 0.6 (GPT-2 and Qwen3). The cause is structural rather than a defect of the axis or of the arithmetic. A concept-to-label pair is systematically asymmetric, since a category label holds a smaller expert set than most of the members, between the 1st and the 84th percentile of the 206 words on GPT-2 at AP 0.5 and at or below the 62nd on Qwen3, and the pair's count neighbourhood is drawn from that same asymmetric family, so the null has little left to subtract. The consequence for this module is narrow but real, the $z$ column of `category_concept_similarity_metrics.csv` should not be described as size-free on the concept-to-parent population, and the weak positive $z$ reported in the Results below is a statement about depth agreement measured with a column that retains some size information.
 
 The reference set is drawn by $k$ nearest neighbours rather than from a fixed grid over the count space, because the count distribution is skewed enough that a grid would leave its sparse corners with too few pairs to estimate $\sigma_{\mathcal{N}}$ from. Its size scales with the pool, $k = \operatorname{clip}(0.01\,m,\ 40,\ 300)$ for $m$ available pairs, so the neighbourhood stays local rather than absorbing the count gradient as the pool shrinks.
 
@@ -222,7 +220,7 @@ Words holding fewer than 2 experts have no usable profile, so all three quantiti
 - `layer_profile_<metric>_hierarchy.png`, `layer_profile_<metric>` ($S(c,k)$, y-axis) against `hierarchy` (x-axis), the direct counterpart of `jaccard_hierarchy.png`.
 - `layer_profile_<metric>_z_hierarchy.png`, `layer_profile_<metric>_z` ($z(c,k)$, y-axis) against `hierarchy` (x-axis), with a dashed reference line at $z = 0$ marking the count-matched null.
 
-The default metric additionally keeps its original column names, `layer_profile_similarity_pct` and `layer_profile_z`, holding the same values as `layer_profile_js_distance` and `layer_profile_js_distance_z`. The panels of sections 2.1 and 2.4 read the original names, and every results tree written before the multi-metric extension carries them, so the aliases are what keep those comparisons possible.
+The default metric additionally keeps its original column names, `layer_profile_similarity_pct` and `layer_profile_z`, holding the same values as `layer_profile_js_distance` and `layer_profile_js_distance_z`. The panels of sections 2.1 and 2.4 read the original names.
 
 The same quantities are computed for every pair of words, not only concept-to-parent pairs, in section 2.2's `layer_profile_<metric>_matrix.csv` and `layer_profile_<metric>_z_matrix.csv`, and sections 2.1 and 2.2 relate them to the Jaccard index over both populations. Note that the $z$ values in this module's table are drawn from the all-pairs reference set, so a concept-to-parent pair is standardized against arbitrary word pairs of comparable size rather than against other concept-to-parent pairs. A mean $z$ above zero across this table is therefore itself a finding: it would say that concept-to-parent pairs agree on depth more than arbitrary word pairs of the same sizes do.
 
@@ -289,15 +287,15 @@ The matrix $J$: rows and columns are concepts, entries are Jaccard similarity pe
 | (index) | string | $c$ | Concept label for the row. |
 | `<concept>` (one column per concept) | float | $J_{cd}$ | Jaccard similarity percentage between the row concept and this column concept. |
 
-**Legacy** example (head, first 6 columns, of `AP_0.6/5_heatmaps/jaccard_matrix.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head, first 6 columns, of `AP_0.6/2_similarities/2.2_pairwise_similarities/jaccard_matrix.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
-| (index) | animal | alligator | frog | goldfish | iguana |
+| (index) | furniture | bed | bench | bookcase | cabinet |
 |---|---|---|---|---|---|
-| animal | 100.0 | 4.02 | 9.78 | 4.77 | 4.21 |
-| alligator | 4.02 | 100.0 | 5.75 | 4.12 | 6.38 |
-| frog | 9.78 | 5.75 | 100.0 | 7.53 | 4.78 |
-| goldfish | 4.77 | 4.12 | 7.53 | 100.0 | 3.96 |
-| iguana | 4.21 | 6.38 | 4.78 | 3.96 | 100.0 |
+| furniture | 100.00 | 4.44 | 2.13 | 4.56 | 10.25 |
+| bed | 4.44 | 100.00 | 2.40 | 1.98 | 3.32 |
+| bench | 2.13 | 2.40 | 100.00 | 2.17 | 2.61 |
+| bookcase | 4.56 | 1.98 | 2.17 | 100.00 | 11.85 |
+| cabinet | 10.25 | 3.32 | 2.61 | 11.85 | 100.00 |
 
 ##### overlap_matrix.csv
 
@@ -308,15 +306,15 @@ The matrix $O$: same shape and indexing as `jaccard_matrix.csv`, entries are ove
 | (index) | string | $c$ | Concept label for the row. |
 | `<concept>` (one column per concept) | float | $O_{cd}$ | Overlap coefficient percentage between the row concept and this column concept. |
 
-**Legacy** example (head, first 6 columns, of `AP_0.6/5_heatmaps/overlap_matrix.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head, first 6 columns, of `AP_0.6/2_similarities/2.2_pairwise_similarities/overlap_matrix.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
-| (index) | animal | alligator | frog | goldfish | iguana |
+| (index) | furniture | bed | bench | bookcase | cabinet |
 |---|---|---|---|---|---|
-| animal | 100.0 | 19.91 | 21.60 | 9.52 | 20.78 |
-| alligator | 19.91 | 100.0 | 37.65 | 19.05 | 12.02 |
-| frog | 21.60 | 37.65 | 100.0 | 17.90 | 31.48 |
-| goldfish | 9.52 | 19.05 | 17.90 | 100.0 | 18.25 |
-| iguana | 20.78 | 12.02 | 31.48 | 18.25 | 100.0 |
+| furniture | 100.00 | 9.01 | 4.58 | 23.59 | 25.80 |
+| bed | 9.01 | 100.00 | 4.84 | 9.60 | 8.31 |
+| bench | 4.58 | 4.84 | 100.00 | 9.97 | 6.33 |
+| bookcase | 23.59 | 9.60 | 9.97 | 100.00 | 36.91 |
+| cabinet | 25.80 | 8.31 | 6.33 | 36.91 | 100.00 |
 
 ##### shared_expert_counts_matrix.csv
 
@@ -327,15 +325,15 @@ The intersection (Gram) matrix $I$ itself, saved as integers: the raw shared-exp
 | (index) | string | $c$ | Concept label for the row. |
 | `<concept>` (one column per concept) | int | $I_{cd} = \|E_c \cap E_d\|$ | Raw number of shared (layer, unit) experts, with the diagonal holding the own set size $n_c$. |
 
-Example (head, first 5 columns, of `AP_0.6/2_similarities/2.2_pairwise_similarities/shared_expert_counts_matrix.csv` in `research_plots_qwen_base_richie_hsj_FINAL`):
+Example (head, first 6 columns, of `AP_0.6/2_similarities/2.2_pairwise_similarities/shared_expert_counts_matrix.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
 | (index) | furniture | bed | bench | bookcase | cabinet |
 |---|---|---|---|---|---|
-| furniture | 400 | 81 | 28 | 180 | 187 |
-| bed | 81 | 654 | 39 | 82 | 68 |
-| bench | 28 | 39 | 592 | 58 | 31 |
-| bookcase | 180 | 82 | 58 | 2871 | 370 |
-| cabinet | 187 | 68 | 31 | 370 | 1278 |
+| furniture | 1310 | 118 | 60 | 309 | 338 |
+| bed | 118 | 1468 | 71 | 141 | 122 |
+| bench | 60 | 71 | 1564 | 156 | 99 |
+| bookcase | 309 | 141 | 156 | 5782 | 859 |
+| cabinet | 338 | 122 | 99 | 859 | 2327 |
 
 **Plots.** Two **heatmap** images (`seaborn`-style matrix heatmap rendered via the `_plot_heatmap_with_leaders` helper, `magma` colormap for similarities), with concept labels on both axes (colored by category) and similarity encoded by color. Concepts are ordered by category, each block led by its root label (which counts as part of its own category), and two layers of white separator lines are drawn on both axes so every cell can be traced back to its row and column concept. A faint grid line (0.3 px, 25% opacity) is drawn at every single concept boundary, and a bold, fully opaque 1 px line is drawn on top of it at every category-block boundary, so the fine per-concept grid and the coarser category structure, along with the expected bright same-category blocks along the diagonal, can both be read directly off the matrix:
 
@@ -375,7 +373,7 @@ Note that `wasserstein` is the only registered measure that reads bin ORDER, whi
 - `layer_profile_<metric>_heatmap.png`, encodes the values $S(c,d)$ of the matching matrix.
 - `layer_profile_<metric>_z_heatmap.png`, encodes the values $z(c,d)$ of the matching matrix.
 
-Every layer-profile artifact carries its metric in the name, the default included, so the folder reads as one family rather than as a privileged file plus six additions. Results trees written before the multi-metric extension name the default metric's pair `layer_profile_matrix.csv` and `layer_profile_z_matrix.csv`, names **not generated by the current code**, and those files are the same quantity as today's `layer_profile_js_distance_matrix.csv` and `layer_profile_js_distance_z_matrix.csv`, verified equal at a maximum absolute difference of exactly 0.0 on all four GPT-2 sublayer scopes at AP 0.5.
+Every layer-profile artifact carries its metric in the name, the default included, so the folder reads as one family rather than as a privileged file plus six additions.
 
 These matrices are the intended source for any downstream model consuming pairwise expert features, since together with `jaccard_matrix.csv` they cover both readings of pairwise agreement, shared identity and shared depth allocation, over the same concept ordering.
 
@@ -387,7 +385,7 @@ A note on coverage. Words holding fewer than 2 experts have no usable layer prof
 
 $$\mathrm{AUC} = P\big(X_{cd} > X_{c'd'}\big) + \tfrac{1}{2}\,P\big(X_{cd} = X_{c'd'}\big), \qquad s_{cd} = 1,\ s_{c'd'} = 0,$$
 
-the probability that a same-category pair is more similar than a pair from two categories, ties counting half. The AUC is an affine function of Spearman's $\rho(s, X)$ over the same pairs, so it is tested by the two-sided Mantel test of that $\rho$ (the matrix modality of the README's *Correlations and permutation tests*), which reassigns the member labels of $X$, rows and columns together, 9,999 times from a generator of its own per matrix. Words with missing pairs are dropped whole first, as in every Mantel test. `shared_expert_set_measures.category_alignment_metrics` computes it for this section and for module 1's section 1.3. A constant matrix has AUC 0.5 and no p, NaN, since $\rho$ is undefined there, the rule module 4 follows. Trees written before 21 October 2026 give p 1 instead, in two rows of GPT-2's `sublayer_informativeness.csv` at AP 0.9.
+the probability that a same-category pair is more similar than a pair from two categories, ties counting half. The AUC is an affine function of Spearman's $\rho(s, X)$ over the same pairs, so it is tested by the two-sided Mantel test of that $\rho$ (the matrix modality of the README's *Correlations and permutation tests*), which reassigns the member labels of $X$, rows and columns together, 9,999 times from a generator of its own per matrix. Words with missing pairs are dropped whole first, as in every Mantel test. `shared_expert_set_measures.category_alignment_metrics` computes it for this section and for module 1's section 1.3. A constant matrix has AUC 0.5 and no p, NaN, since $\rho$ is undefined there, the rule module 4 follows.
 
 **Generated data structures.** `category_alignment.csv`, written when the section writes its outputs, one row per matrix, the Jaccard and both matrices of every registered metric: `matrix`, `within_pct`, `across_pct`, `contrast_pct`, `roc_auc`, `mantel_p` and `n_pairs`. The 17 Mantel tests take about 25 seconds per scope. The Jaccard row is the `category_roc_auc` of `sublayer_comparison.csv`, and the agreement rows feed `profile_metric_comparison.csv`.
 
@@ -414,7 +412,7 @@ $$\rho = 1 - \frac{6\sum_{i=1}^{n} d_i^2}{n(n^2 - 1)} \in [-1, 1].$$
 - `jaccard_vs_layer_profile_allpairs.csv`, columns `jaccard_pct`, `layer_profile_similarity_pct`, `same_category`.
 - `jaccard_vs_layer_profile_z_allpairs.csv`, columns `jaccard_pct`, `layer_profile_z`, `same_category`.
 
-At twenty thousand points a scatter plot is a solid block of ink, so both PNGs use the density treatment module 4 established for the same problem: a log-scaled **hexbin** split into same-category and different-category panels, each carrying a binned median and a LOWESS smooth, which show the often saturating trend that $\rho$ summarises. The straight least-squares line these panels drew before 19 October 2026 is **not generated by the current code**.
+At twenty thousand points a scatter plot is a solid block of ink, so both PNGs use the density treatment module 4 established for the same problem: a log-scaled **hexbin** split into same-category and different-category panels, each carrying a binned median and a LOWESS smooth, which show the often saturating trend that $\rho$ summarises.
 
 - `jaccard_vs_layer_profile_allpairs.png`, x: `jaccard_pct` ($J_{cd}$), y: `layer_profile_similarity_pct` ($S(c,d)$).
 - `jaccard_vs_layer_profile_z_allpairs.png`, x: `jaccard_pct` ($J_{cd}$), y: `layer_profile_z` ($z(c,d)$).
@@ -455,21 +453,21 @@ Ranks rather than raw values for three reasons. The layer-profile metric is comp
 
 $$\hat p_k = \frac{1 + \#\{b : |\rho_k^{(\pi_b)}| \ge |\rho_k^{\mathrm{obs}}|\}}{B + 1},$$
 
-with the $+1$ in both places making the test exact rather than anticonservative and flooring the attainable value at $1/(B+1) = 0.0001$. The test of $\rho_W$ relabels the members of every category at once, each category within itself, a stratified Mantel test, so the combined row has a p of its own. Until 19 October 2026 the test drew 999 relabellings from one generator consumed in turn by every matrix and category, with floor 0.001. When either vector is constant, as at strict thresholds on thin sublayers where every rated pair of a category has Jaccard 0, $\rho_k$ is undefined and the row carries NaN for both $\rho_k$ and $\hat p_k$ (see `fixes.md`). Measured on Qwen3 at AP 0.6 for the layer profile, the parametric Pearson p calls 2 of the 8 categories significant and this test calls 1, with vegetables at parametric $p = 0.045$ against Mantel $p = 0.330$. The parametric column is therefore not reported anywhere.
+with the $+1$ in both places making the test exact rather than anticonservative and flooring the attainable value at $1/(B+1) = 0.0001$. The test of $\rho_W$ relabels the members of every category at once, each category within itself, a stratified Mantel test, so the combined row has a p of its own. When either vector is constant, as at strict thresholds on thin sublayers where every rated pair of a category has Jaccard 0, $\rho_k$ is undefined and the row carries NaN for both $\rho_k$ and $\hat p_k$ (see `fixes.md`). Measured on Qwen3 at AP 0.6 for the layer profile, the parametric Spearman p calls 3 of the 8 categories significant and this test calls 2, with furniture at parametric $p = 0.0097$ against Mantel $p = 0.085$. The parametric p is therefore not reported anywhere.
 
 **Which pairs enter.** A rated pair is dropped for three reasons, all of which appear only at strict thresholds. Either concept can be missing from the concept list, the matrix cell can be NaN, which happens for the layer-profile matrices when a word holds fewer than 2 experts and so has no usable profile, or a word can hold **no experts at all**. The third case needs explicit handling because it does not produce a NaN: `expert_set_overlap_matrices` defines the Jaccard index as 0 when the union is empty, deliberately, so that an empty-set concept does not fill the heatmap with NaNs. Read as data, though, that 0 asserts that two expert sets share nothing when one of them does not exist, and feeding it to the correlation scores a missing measurement as maximal dissimilarity. Those pairs are therefore excluded by name.
 
-Consequently $n$ is metric-dependent at strict thresholds. On Qwen3 at AP 0.9, where 5 of the 206 words retain no experts and 5 more hold exactly one, the Jaccard vectors keep 2,370 of the 2,418 rated pairs while the layer-profile vectors keep 2,335. Excluding the empty-set pairs moves the per-category $\rho$ by at most 0.016 on Qwen3 at AP 0.9 (in vegetables, where 171 of the 190 rated pairs remain) and leaves every lower threshold untouched, so it is a correctness fix rather than a result change. In GPT-2 it also applies at AP 0.8, where 2,114 rated pairs remain.
+Consequently $n$ is metric-dependent at the strictest threshold. On GPT-2 at AP 0.9, where 11 of the 198 members retain no experts and more hold exactly one, the Jaccard vectors keep 2,145 of the 2,418 rated pairs while the layer-profile vectors keep 1,742. Excluding the empty-set pairs moves the per-category $\rho$ there by at most 0.029 (in fruit, where 153 of the 210 rated pairs remain) and leaves every lower threshold untouched. Qwen3 keeps all 2,418 pairs at every threshold.
 
-The genuine zeros are kept, since two words that both hold experts and share none is a real measurement. They do dominate at AP 0.9, where 2,030 of the rated pairs are tied at exactly 0, which is the honest explanation for the Jaccard correlation falling there: Spearman has almost no ordering left to read. That is a reason to treat AP 0.9 as past the useful range for this test rather than a reason to prune further.
+The genuine zeros are kept, since two words that both hold experts and share none is a real measurement. They do dominate at AP 0.9, where 1,985 of the 2,145 GPT-2 pairs and 1,351 of the 2,418 Qwen3 pairs are tied at exactly 0, which is the honest explanation for the Jaccard correlation falling there: Spearman has almost no ordering left to read. That is a reason to treat AP 0.9 as past the useful range for this test rather than a reason to prune further.
 
-**Noise ceiling.** Subjects are split into halves, each half averaged per pair, the two pair vectors correlated, and the result Spearman-Brown corrected to the full-sample reliability $R$. Its square root is the largest correlation any model could achieve against ratings this noisy (README, *Noise ceiling*), and every $\rho_k$ is also reported divided by it. The measured ceilings run from 0.914 (birds) to 0.967 (vehicles), the square roots of reliabilities from 0.836 to 0.935, and until 26 November 2026 the ceiling was the reliability itself (`fixes.md`). This is also what makes the uneven rater counts harmless: unequal $n$ attenuates a correlation rather than inflating it, so it biases toward missing an effect, and whatever attenuation remains is absorbed into the ceiling.
+**Noise ceiling.** Subjects are split into halves, each half averaged per pair, the two pair vectors correlated, and the result Spearman-Brown corrected to the full-sample reliability $R$. Its square root is the largest correlation any model could achieve against ratings this noisy (README, *Noise ceiling*), and every $\rho_k$ is also reported divided by it. The measured ceilings run from 0.914 (birds) to 0.967 (vehicles), the square roots of reliabilities from 0.836 to 0.935. This is also what makes the uneven rater counts harmless: unequal $n$ attenuates a correlation rather than inflating it, so it biases toward missing an effect, and whatever attenuation remains is absorbed into the ceiling.
 
-**One combined figure.** The `WEIGHTED_MEAN` row of each matrix holds $\rho_W$ with the p of the stratified test and the pair-weighted mean noise ceiling, and $\rho_W$ is the value carried into `sublayer_comparison.csv`. It weights each category by its rated pairs, so it equals the slope of the within-category rank scores pooled over all categories, and like the per-category values it lets no difference in mean similarity between categories contribute. The `POOLED` row, the rank correlation over all rated pairs at once, which does let those differences contribute, and the `POOLED_MEAN` row, the unweighted mean of the eight $\rho_k$, are **not generated by the current code**. For the Jaccard index on the nopad trees at AP 0.6 they read 0.556 / 0.246 and 0.525 / 0.342 (Qwen3 / GPT-2), against $\rho_W$ 0.527 / 0.351.
+**One combined figure.** The `WEIGHTED_MEAN` row of each matrix holds $\rho_W$ with the p of the stratified test and the pair-weighted mean noise ceiling, and $\rho_W$ is the value carried into `sublayer_comparison.csv`. It weights each category by its rated pairs, so it equals the slope of the within-category rank scores pooled over all categories, and like the per-category values it lets no difference in mean similarity between categories contribute.
 
 **Which matrices are validated.** The Jaccard index, plus the agreement and the $z$ matrix of every registered profile metric, so the list grows with the registry rather than being written out, and the probing-text baseline described below when the config names its sentences. At the eight metrics active today that is 17 series against the 3 of the single-metric era. The cost is linear in the list, one stratified Mantel test of 9,999 relabellings per series. Narrowing `ACTIVE_PROFILE_METRICS` in `modules/shared_layer_profile_measures.py` narrows this along with everything else.
 
-**Generated data structures.** `human_similarity_validation.csv`, one row per (metric, category) plus the `WEIGHTED_MEAN` row per metric, with columns `metric`, `metric_label`, `category`, `n_pairs`, `rho`, `mantel_p`, `noise_ceiling`, `rho_over_ceiling`, unrounded. The `metric` key of a layer-profile row is the matrix name, such as `layer_profile_wasserstein` or `layer_profile_wasserstein_z`. The `coefficient` and `test` columns, which stated `spearman` and `mantel` on every row, are **not generated by the current code**, since every row now carries the one coefficient and the one test of the README. The column keeps the bare name `rho` because `scripts/tests/check_module2_human_validation.py` reads it.
+**Generated data structures.** `human_similarity_validation.csv`, one row per (metric, category) plus the `WEIGHTED_MEAN` row per metric, with columns `metric`, `metric_label`, `category`, `n_pairs`, `rho`, `mantel_p`, `noise_ceiling`, `rho_over_ceiling`, unrounded. The `metric` key of a layer-profile row is the matrix name, such as `layer_profile_wasserstein` or `layer_profile_wasserstein_z`. The column keeps the bare name `rho` because `scripts/tests/check_module2_human_validation.py` reads it.
 
 Two figures.
 
@@ -478,8 +476,6 @@ Two figures.
 $$\hat\beta = \frac{\operatorname{Cov}\big(z(x), z(y)\big)}{\operatorname{Var}\big(z(x)\big)} = \operatorname{corr}\big(z(x), z(y)\big) = \rho,$$
 
 the Pearson correlation of the ranks, which is Spearman's $\rho$, so the CSV reproduces every reported $\rho_k$. `check_module2_human_validation` confirms that every rated pair is present with its raw values, that each slope of the rank z-scores equals the reported $\rho$, and that each panel draws the raw pairs with the line and without a band.
-
-From 17 to 19 October 2026 the section drew the same panels on the rank z-scores, with the line through the origin of slope $\rho$ and axes labelled `rank (z-score)`, as `similarity_vs_<metric>_ranked.png` and `.csv`, files the nopad trees hold and the current code does not write (**Not generated by the current code**). The FINAL trees hold `similarity_vs_<metric>.png` from before 17 October, the raw panels with an isotonic fit in place of the line, and a ranked version for the Jaccard index only. The older name `human_vs_expert_similarity_<metric>.png` is not generated either.
 
 `human_similarity_by_category.png`, grouped bars, one x group per category and one bar per metric. The height is $\rho_k$ divided by that category's noise ceiling, not raw $\rho_k$, so a category whose raters disagreed with each other is not charged for the model's inability to predict their noise. A bar reaching 1.0 would mean the metric agrees with the ratings as well as their noise-free means would. A `*` marks each bar whose Mantel p clears 0.05. The stars are uncorrected across the tests a scope runs, 8 categories by one series per validated matrix, which is the Jaccard index plus an agreement and a $z$ matrix for each registered metric, so 136 tests at the eight metrics active today against 24 when only the default was registered. A single starred category is therefore weaker evidence than the mark suggests, and more so now than before. The `WEIGHTED_MEAN` rows are excluded from this figure.
 
@@ -491,11 +487,11 @@ From 17 to 19 October 2026 the section drew the same panels on the rank z-scores
 
 $$\rho_{JH \cdot T} = \frac{\rho_{JH} - \rho_{JT}\,\rho_{TH}}{\sqrt{\big(1 - \rho_{JT}^2\big)\big(1 - \rho_{TH}^2\big)}},$$
 
-the correlation of the ranks of $J$ and $H$ after both are regressed on the ranks of $T$ within the category, so each category has its own slope for the text. A partial near the plain $\rho_{JH}$ means the experts agree with people for reasons the text does not carry, a partial near zero means the agreement is inherited from the sentences. The same pairs enter all three correlations, the rated pairs whose words both hold experts and have a text similarity, so the per-category $n$ equals that of the Jaccard rows. The categories combine into the pair-weighted $\rho_W$ of the partial, and each category and the combination get a two-sided p from the stratified Mantel test, which relabels the members of the Jaccard matrix within each category while the ratings and the text stay in place. Until 19 October 2026 the partial came from the closed form above with no p, and its combination was the unweighted mean.
+the correlation of the ranks of $J$ and $H$ after both are regressed on the ranks of $T$ within the category, so each category has its own slope for the text. A partial near the plain $\rho_{JH}$ means the experts agree with people for reasons the text does not carry, a partial near zero means the agreement is inherited from the sentences. The same pairs enter all three correlations, the rated pairs whose words both hold experts and have a text similarity, so the per-category $n$ equals that of the Jaccard rows. The categories combine into the pair-weighted $\rho_W$ of the partial, and each category and the combination get a two-sided p from the stratified Mantel test, which relabels the members of the Jaccard matrix within each category while the ratings and the text stay in place.
 
 The dataset is named by the config field `probing_sentences_dir`, the same generated set for GPT-2 and Qwen3, and read by `core/probing_sentences.py`. When the dataset carries deleted spans, as the context-only copy does (dataset page, section 9), the spans are cut from the sentences first, so the baseline reads the text the model read. The TF-IDF matrix depends on neither the threshold nor the scope, so it is built once per run. A config without the field, such as `gpt2_150`, skips the baseline.
 
-**Generated data structures.** `human_similarity_text_baseline.csv`, one row per category plus `WEIGHTED_MEAN`, the pair-weighted mean over categories, with `n_pairs`, `rho_text_human`, `rho_jaccard_human`, `rho_jaccard_text`, `partial_rho_jaccard_human_given_text` and its permutation p `partial_p_jaccard_human_given_text`. The `POOLED_MEAN` row of earlier trees, the unweighted mean, is **not generated by the current code**. `human_similarity_text_baseline.png`, grouped bars per category and for the mean, the text against humans, the expert Jaccard against humans, and the same with the text partialled out. The validation table gains the `text_tfidf` rows, and `sublayer_comparison.csv` the columns `human_rho_text_tfidf` and `human_partial_rho_jaccard_given_text`. `check_module2_text_baseline` pins identical documents at cosine 1, documents without a shared term at 0, a missing file at NaN, the partial against the residual computation, and a text equal to the expert matrix leaving no partial.
+**Generated data structures.** `human_similarity_text_baseline.csv`, one row per category plus `WEIGHTED_MEAN`, the pair-weighted mean over categories, with `n_pairs`, `rho_text_human`, `rho_jaccard_human`, `rho_jaccard_text`, `partial_rho_jaccard_human_given_text` and its permutation p `partial_p_jaccard_human_given_text`. `human_similarity_text_baseline.png`, grouped bars per category and for the mean, the text against humans, the expert Jaccard against humans, and the same with the text partialled out. The validation table gains the `text_tfidf` rows, and `sublayer_comparison.csv` the columns `human_rho_text_tfidf` and `human_partial_rho_jaccard_given_text`. `check_module2_text_baseline` pins identical documents at cosine 1, documents without a shared term at 0, a missing file at NaN, the partial against the residual computation, and a text equal to the expert matrix leaving no partial.
 
 #### Member and pair-specific parts of the agreement
 
@@ -511,7 +507,7 @@ $$\rho_k = \sqrt{V_J V_H}\; r\big(\alpha^J, \alpha^H\big) + \sqrt{(1 - V_J)(1 - 
 
 where $V_J$ and $V_H$ are the shares of the variance of the ranked Jaccard index and of the ranked ratings that their member parts carry. The first term is the member part, the agreement that typicality carries, and the second the pair part. The member correlation $r(\alpha^J, \alpha^H)$ is computed over members and the pair correlation $r(\varepsilon^J, \varepsilon^H)$ over pairs, and each is also reported with the text's own member or pair component partialled out. Per category, Spearman correlations relate raw typicality, Jaccard centrality and the Jaccard index between each member and its category label, which shows how closely the label's overlap stands in for centrality. The split needs a complete design, every pair among the category's members present, which the rated data satisfy because a word without experts drops out together with all its pairs. Categories with fewer than four such members are skipped, and a label without experts leaves its typicality columns NaN.
 
-**Generated data structures.** `human_similarity_decomposition.csv`, one row per category plus `WEIGHTED_MEAN`, the mean over categories weighted by pairs for the pair columns and by members for the four member columns, `rho_members`, `rho_members_given_text`, `rho_typicality_centrality` and `rho_centrality_label_jaccard`, with `n_members`, `n_pairs`, `rho`, `member_part` and `pair_part` (which add up to `rho`), `member_share_jaccard`, `member_share_human`, `rho_members`, `rho_pair_specific`, `rho_members_given_text`, `rho_pair_specific_given_text`, `rho_typicality_centrality` and `rho_centrality_label_jaccard`, both Spearman. The Pearson `r_typicality_label_jaccard`, `r_typicality_centrality` and `r_centrality_label_jaccard` are **not generated by the current code**, the first because it repeated section 2.1's `rho_jaccard_human_typicality`, typicality being each member's mean rating with the other members. `human_similarity_decomposition.png`, grouped bars per category and for the mean, the two parts with the total rho as a diamond. Both are written with the text baseline, so only for a config with `probing_sentences_dir`. `check_module2_decomposition` pins the zero residual sums, the orthogonality of the two parts, the parts adding up to rho, the match with the text baseline's rho, and a label column equal to typicality correlating with centrality exactly as typicality does.
+**Generated data structures.** `human_similarity_decomposition.csv`, one row per category plus `WEIGHTED_MEAN`, the mean over categories weighted by pairs for the pair columns and by members for the four member columns, `rho_members`, `rho_members_given_text`, `rho_typicality_centrality` and `rho_centrality_label_jaccard`, with `n_members`, `n_pairs`, `rho`, `member_part` and `pair_part` (which add up to `rho`), `member_share_jaccard`, `member_share_human`, `rho_members`, `rho_pair_specific`, `rho_members_given_text`, `rho_pair_specific_given_text`, `rho_typicality_centrality` and `rho_centrality_label_jaccard`, both Spearman. `human_similarity_decomposition.png`, grouped bars per category and for the mean, the two parts with the total rho as a diamond. Both are written with the text baseline, so only for a config with `probing_sentences_dir`. `check_module2_decomposition` pins the zero residual sums, the orthogonality of the two parts, the parts adding up to rho, the match with the text baseline's rho, and a label column equal to typicality correlating with centrality exactly as typicality does.
 
 #### Ranking the profile metrics, profile_metric_comparison.csv
 
@@ -559,19 +555,19 @@ which is 1 when the concept's expert pattern points in exactly the same directio
 | human_typicality | float | $t_c$ | Human-judged typicality score for the concept, read from the metadata. |
 | global_cosine_typicality | float | $T^{\cos}_c$ | Cosine Typicality: cosine similarity between the concept vector and the global prototype vector for the category. |
 
-**Legacy** example (head of `AP_0.6/7_typicality_analysis/global_prototype_typicality.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head of `AP_0.6/2_similarities/2.4_typicality/global_prototype_typicality.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
 | category | concept | human_typicality | global_cosine_typicality |
 |---|---|---|---|
-| animal | alligator | 0.459 | 0.5333 |
-| animal | frog | 0.575 | 0.4424 |
-| animal | goldfish | 0.506 | 0.3512 |
-| animal | iguana | 0.377 | 0.5413 |
-| animal | leech | 0.065 | 0.4161 |
+| furniture | bed | 2.3678 | 0.2630 |
+| furniture | bench | 2.6606 | 0.2139 |
+| furniture | bookcase | 2.1860 | 0.4222 |
+| furniture | cabinet | 2.2735 | 0.4171 |
+| furniture | chair | 2.6998 | 0.3032 |
 
 #### Per-layer prototype cosine typicality and the most-typical evolution
 
-**Mathematical formulation.** The global prototype averages over the whole network at once, so it cannot say *where* in the network a concept is or isn't prototypical. The per-layer version repeats the construction of 7.1 within each layer $\ell$: the feature space is the set of units the category's members use at that layer, each member gets a binary vector $\mathbf{x}^{(\ell)}_c$ over those units, the layer prototype is the centroid
+**Mathematical formulation.** The global prototype averages over the whole network at once, so it cannot say *where* in the network a concept is or isn't prototypical. The per-layer version repeats the construction of the global prototype within each layer $\ell$: the feature space is the set of units the category's members use at that layer, each member gets a binary vector $\mathbf{x}^{(\ell)}_c$ over those units, the layer prototype is the centroid
 
 $$\boldsymbol{\mu}^{(\ell)}_k = \frac{1}{|M_k|} \sum_{m \in M_k} \mathbf{x}^{(\ell)}_m,$$
 
@@ -598,15 +594,15 @@ so tracking $c^{\ast}_{k,\ell}$ across $\ell = 1, \dots, L$ shows whether the sa
 | human_typicality | float | $t_c$ | Human-judged typicality score for the concept, read from the metadata. |
 | layer_cosine_typicality | float | $T^{\cos}_{c,\ell}$ | Cosine Typicality: cosine similarity between the concept vector and the prototype vector at that layer. |
 
-**Legacy** example (head of `AP_0.6/7_typicality_analysis/layer_prototype_typicality.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head of `AP_0.6/2_similarities/2.4_typicality/layer_prototype_typicality_by_block.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
 | category | concept | layer_idx | layer_name | human_typicality | layer_cosine_typicality |
 |---|---|---|---|---|---|
-| animal | alligator | 1 | 1.L.0.attn.c_attn | 0.459 | 0.2577 |
-| animal | frog | 1 | 1.L.0.attn.c_attn | 0.575 | 0.3266 |
-| animal | goldfish | 1 | 1.L.0.attn.c_attn | 0.506 | 0.4092 |
-| animal | iguana | 1 | 1.L.0.attn.c_attn | 0.377 | 0.5324 |
-| animal | leech | 1 | 1.L.0.attn.c_attn | 0.065 | 0.3314 |
+| furniture | bed | 1 | 1.B.0 | 2.3678 | 0.2750 |
+| furniture | bench | 1 | 1.B.0 | 2.6606 | 0.2260 |
+| furniture | bookcase | 1 | 1.B.0 | 2.1860 | 0.4048 |
+| furniture | cabinet | 1 | 1.B.0 | 2.2735 | 0.3320 |
+| furniture | chair | 1 | 1.B.0 | 2.6998 | 0.2414 |
 
 - `<category>_most_typical_per_layer{suffix}.csv` (per-category folder, e.g. `2.4_typicality/birds/birds_most_typical_per_layer_by_block.csv`): `layer_prototype_typicality{suffix}.csv` filtered to the category, with the row of maximum `layer_cosine_typicality` selected per `layer_idx` (`groupby('layer_idx')['layer_cosine_typicality'].idxmax()`, i.e. $c^{\ast}_{k,\ell}$), renamed and sorted by layer. One row per model layer:
 
@@ -618,15 +614,15 @@ so tracking $c^{\ast}_{k,\ell}$ across $\ell = 1, \dots, L$ shows whether the sa
 | cosine_similarity_score | float | $T^{\cos}_{c^{\ast},\ell}$ | Cosine Typicality of that concept to the layer prototype. |
 | hardcoded_human_score | float | $t_{c^{\ast}}$ | Human Typicality score of that same concept. |
 
-**Legacy** example (head of `AP_0.6/7_typicality_analysis/animal/animal_most_typical_per_layer.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head of `AP_0.6/2_similarities/2.4_typicality/birds/birds_most_typical_per_layer_by_block.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
 | layer_idx | layer_name | most_typical_model_concept | cosine_similarity_score | hardcoded_human_score |
 |---|---|---|---|---|
-| 1 | 1.L.0.attn.c_attn | iguana | 0.5324 | 0.377 |
-| 2 | 2.L.0.attn.c_proj | iguana | 0.5687 | 0.377 |
-| 3 | 3.L.0.mlp.c_fc | iguana | 0.5706 | 0.377 |
-| 4 | 4.L.0.mlp.c_proj | iguana | 0.6686 | 0.377 |
-| 5 | 5.L.1.attn.c_attn | iguana | 0.5887 | 0.377 |
+| 1 | 1.B.0 | woodpecker | 0.4912 | 3.0467 |
+| 2 | 2.B.1 | parakeet | 0.5355 | 3.0138 |
+| 3 | 3.B.2 | woodpecker | 0.5637 | 3.0467 |
+| 4 | 4.B.3 | woodpecker | 0.5499 | 3.0467 |
+| 5 | 5.B.4 | parakeet | 0.5839 | 3.0138 |
 
 - `<category>_most_typical_evolution{suffix}.png`, a **lollipop/stem plot**: x-axis is the model layer (`layer_name`, $\ell$), y-axis is `cosine_similarity_score` ($T^{\cos}_{c^{\ast},\ell}$, "Cosine Typicality (Layer Prototype)"), with each point labeled by `most_typical_model_concept` ($c^{\ast}_{k,\ell}$).
 
@@ -636,11 +632,11 @@ so tracking $c^{\ast}_{k,\ell}$ across $\ell = 1, \dots, L$ shows whether the sa
 
 $$\rho_k = \operatorname{corr}\big(R(t_c),\; R(T^{\cos}_c)\big)_{c \in M_k},$$
 
-the Spearman coefficient on ranks taken within the category, left out when either score is constant there, and over the categories the member-weighted $\rho_W = \sum_k (n_k / N)\,\rho_k$ (README, *Correlations and permutation tests*). Both scores are category-relative, so $\rho_W$ is the statistic, reported in `sublayer_comparison.csv` as `typicality_spearman_rho` with its p `typicality_spearman_p` and its concept count. The p reassigns the human typicality among the members of each category, every category at once, and gives each $\rho_k$ its own p from the same draws. A positive, significant $\rho_k$ means members humans call typical also sit close to the category centroid in expert space. Note that the per-category sample sizes are small ($n_k$ of 20 to 30 on the Richie-HSJ set), so individual $\rho_k$ values carry wide uncertainty. Until 19 October 2026 the per-category p came from the t distribution and the Results also reported the pooled coefficient over all concept-category rows, which ignores category identity.
+the Spearman coefficient on ranks taken within the category, left out when either score is constant there, and over the categories the member-weighted $\rho_W = \sum_k (n_k / N)\,\rho_k$ (README, *Correlations and permutation tests*). Both scores are category-relative, so $\rho_W$ is the statistic, reported in `sublayer_comparison.csv` as `typicality_spearman_rho` with its p `typicality_spearman_p` and its concept count. The p reassigns the human typicality among the members of each category, every category at once, and gives each $\rho_k$ its own p from the same draws. A positive, significant $\rho_k$ means members humans call typical also sit close to the category centroid in expert space. Note that the per-category sample sizes are small ($n_k$ of 20 to 30 on the Richie-HSJ set), so individual $\rho_k$ values carry wide uncertainty.
 
 **Generated data structures.** Two plots per category (no new CSV, both read `global_prototype_typicality.csv`):
 
-- `<category>_typicality_comparison_bar.png`, a vertical grouped **bar chart** of each member's rank within the category under each measure (y-axis, the highest rank the most typical) versus `concept` ($c$, x-axis, ordered by descending $t_c$), with bars colored by `Metric`, either "Human Typicality" ($t_c$) or "Cosine Typicality" ($T^{\cos}_c$), and titled "<Category>, human typicality and cosine typicality". It draws ranks because the two measures are on different scales, human typicality in rating units and cosine typicality from 0 to 1, and until 18 November 2026, when human typicality was min-max scaled, it drew both values on one axis. Visual agreement would show both bar heights declining together left to right.
+- `<category>_typicality_comparison_bar.png`, a vertical grouped **bar chart** of each member's rank within the category under each measure (y-axis, the highest rank the most typical) versus `concept` ($c$, x-axis, ordered by descending $t_c$), with bars colored by `Metric`, either "Human Typicality" ($t_c$) or "Cosine Typicality" ($T^{\cos}_c$), and titled "<Category>, human typicality and cosine typicality". It draws ranks because the two measures are on different scales, human typicality in rating units and cosine typicality from 0 to 1. Visual agreement would show both bar heights declining together left to right.
 - `<category>_typicality_correlation_scatter.png`, the raw $t_c$ (x, "Human typicality (mean rating, 1 to 7)") and $T^{\cos}_c$ (y, "Cosine typicality (global prototype)") of the category's members, one point per concept annotated with the concept name, with their least-squares line, a legend naming it, and $\rho_k$, its permutation p and $n_k$ on the grey line under the title. A single category needs no adjustment, so these are the raw values.
 
 #### Human typicality against expert count, Jaccard, overlap and frequency
@@ -655,7 +651,7 @@ the Spearman coefficient on ranks taken within the category, left out when eithe
 
 $$\rho_{Jt \cdot f} = \operatorname{corr}\big(e(J), e(t)\big).$$
 
-With one control this equals the closed form $(\rho_{Jt} - \rho_{Jf}\,\rho_{tf}) / \sqrt{(1 - \rho_{Jf}^2)(1 - \rho_{tf}^2)}$. A non-zero $\rho_{Jt \cdot f}$ indicates a typicality-alignment association not attributable to frequency. Until 1 October 2026 the control was $\log_{10}$ of the raw Wikipedia count of the listed surface form, the old `log_frequency` column.
+With one control this equals the closed form $(\rho_{Jt} - \rho_{Jf}\,\rho_{tf}) / \sqrt{(1 - \rho_{Jf}^2)(1 - \rho_{tf}^2)}$. A non-zero $\rho_{Jt \cdot f}$ indicates a typicality-alignment association not attributable to frequency.
 
 Human typicality is compared only within a category, since its level also carries how cohesive the category is (dataset and metadata page, section 5.1), and the Jaccard with the label is measured against a different label in each category. The figure therefore shows the association within categories only, without control and given frequency. The ranks and the control are taken and fitted inside each category, so each category has its own slope for frequency, and the eight coefficients combine into the member-weighted $\rho_W$. Every p is the two-sided permutation p, reassigning $t$ among the members of each category while $J$ and $f$ stay in place.
 
@@ -679,19 +675,13 @@ Missingness here is the union of the sources listed under the coverage rule for 
 
 The summary row is `partial_correlation_jaccard_human_typicality_within_given_frequency`. The within-category panel without control adds no row, since the Jaccard row of the grouped figure, `human_typicality_vs_jaccard`, reports the same coefficient.
 
-Until 18 November 2026 the figure also drew two pooled panels, "No control" and "Given <corpus> frequency", with the ranks and the control taken over the 198 members at once as the uncontrolled reference, rows `partial_correlation_jaccard_human_typicality_no_control` and `partial_correlation_jaccard_human_typicality`, CSV keys `no_control` and `given_frequency`. They are **not generated by the current code**. Pooling ranks typicality across categories, where the min-max scaling of that time mixed in the shape of each category's distribution and rating units would mix in its cohesion, so neither version answers the member-level question. On the v3 trees at AP 0.6, Qwen3-1.7B-Base / GPT-2, they read 0.431 / 0.207 and 0.474 / 0.250, against 0.431 / 0.227 and 0.490 / 0.262 within categories, and trees written before that date still hold them.
+Example (head, first columns, of `AP_0.6/2_similarities/2.4_typicality/human_typicality_partial_correlations.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
-The panels given category and given frequency and category, which regressed both variables on one indicator column per category, their rows `partial_correlation_jaccard_human_typicality_category_only` and `partial_correlation_jaccard_human_typicality_category`, their CSV columns `_rank_resid_z_given_category` and `_rank_resid_z_given_frequency_and_category`, the value partial in the `pearson_r` column, the panels on rank scores with the line through the origin of slope $\rho$ that the nopad trees hold from 18 October 2026, and until that date the separate CSV and scatter of each partial, `partial_correlation_jaccard_human_typicality.csv` and `.png` with `jaccard_resid` and `human_typicality_resid`, are **not generated by the current code**.
-
-**Legacy** example (head of `AP_0.6/4_correlations/partial_correlation_jaccard_typicality.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout and file format of that run, with value residuals and the old `log_frequency` control):
-
-| concept | category | log_frequency | jaccard_pct | human_typicality | jaccard_resid | typicality_resid |
+| concept | category | human_typicality | jaccard_pct | frequency_zipf_fineweb_lemma | human_typicality_rank_z_within | human_typicality_residual_within |
 |---|---|---|---|---|---|---|
-| airplane | vehicle | 4.2468 | 8.3994 | 0.58 | 3.7112 | 0.0335 |
-| alligator | animal | 3.7168 | 4.0175 | 0.459 | 0.2522 | -0.0336 |
-| anklet | jewelry | 2.4362 | 1.0776 | 0.378 | -0.4574 | 0.0156 |
-| anvil | tool | 3.4951 | 0.4454 | 0.347 | -2.9337 | -0.1231 |
-| bag | container | 4.4427 | 2.2727 | 0.696 | -2.7566 | 0.1296 |
+| accountant | professions | 2.1110 | 6.4738 | 4.0140 | 0.1857 | 0.0237 |
+| actor | professions | 1.7718 | 4.8274 | 4.7565 | -1.5475 | -0.3155 |
+| airplane | vehicles | 2.4084 | 4.9859 | 4.0354 | -0.7093 | -0.1932 |
 
 #### Jaccard against cosine typicality
 
@@ -705,15 +695,15 @@ over the inner join of section 2.1's similarity table with this section's `globa
 
 - `jaccard_vs_cosine_typicality.csv`, columns `concept`, `category`, `global_cosine_typicality` ($T^{\cos}_c$), `jaccard_pct` ($J_c$), their within-category rank scores `global_cosine_typicality_rank_z` and `jaccard_pct_rank_z`, and their deviations from the category means `global_cosine_typicality_residual` and `jaccard_pct_residual`, the drawn values.
 
-**Legacy** example (head of `AP_0.6/4_correlations/jaccard_vs_cosine_typicality.csv` in `research_plots_150_revised_executor_again`, the 150-concept run, in the folder layout of that run):
+Example (head of `AP_0.6/2_similarities/2.4_typicality/jaccard_vs_cosine_typicality.csv` in `research_plots_qwen_base_richie_hsj_v3`):
 
-| global_cosine_typicality | jaccard_pct |
-|---|---|
-| 0.5333 | 4.0175 |
-| 0.4424 | 9.7765 |
-| 0.3512 | 4.7722 |
-| 0.5413 | 4.2105 |
-| 0.4161 | 3.4924 |
+| concept | category | global_cosine_typicality | jaccard_pct | global_cosine_typicality_rank_z | jaccard_pct_rank_z | global_cosine_typicality_residual | jaccard_pct_residual |
+|---|---|---|---|---|---|---|---|
+| bed | furniture | 0.2630 | 4.4361 | -0.9538 | -0.0867 | -0.0583 | -0.0688 |
+| bench | furniture | 0.2139 | 2.1322 | -1.6475 | -0.6070 | -0.1075 | -2.3727 |
+| bookcase | furniture | 0.4222 | 4.5555 | 1.4741 | 0.0867 | 0.1008 | 0.0506 |
+| cabinet | furniture | 0.4171 | 10.2455 | 1.3007 | 1.4741 | 0.0957 | 5.7406 |
+| chair | furniture | 0.3032 | 7.4540 | -0.2601 | 0.9538 | -0.0182 | 2.9491 |
 
 - `jaccard_vs_cosine_typicality.png`, the deviations of `global_cosine_typicality` (x) and `jaccard_pct` (y) from their category means with their least-squares line, and $\rho_W$, its permutation p and $n$ on the grey line under the title.
 
@@ -721,7 +711,7 @@ over the inner join of section 2.1's similarity table with this section's `globa
 
 Whether word frequency relates to the expert measures. Written to `2.5_frequency_correlations/`.
 
-**Mathematical formulation.** One grouped figure of four panels, the training-exposure frequency $f_c$ of the model being run on x, `frequency_zipf_openwebtext_lemma` for GPT-2 and `frequency_zipf_fineweb_lemma` for Qwen3, against expert count, Jaccard and overlap with the category label, and human typicality. Frequency and expert count are properties of the concept alone, so that panel reports the pooled $\rho$ over all 206 words, labels included, and draws their raw values, while the other three involve a category-relative variable, report the within-category $\rho_W$ over the members and draw the deviations from the category means. The corpus is the config's `frequency_corpus` field, a key of `FREQUENCY_CORPORA`, and the reasons for each corpus are in the dataset and metadata page, section 6.1. The frequency against human typicality panel reads no expert data, so it is identical in every scope, and it is drawn in every scope's figure so each figure reads as a complete row. It reports the same coefficient as the frequency panel of section 2.4. Until 1 October 2026 this section drew two figures, SUBTLEX-US and Wikipedia, for every model.
+**Mathematical formulation.** One grouped figure of four panels, the training-exposure frequency $f_c$ of the model being run on x, `frequency_zipf_openwebtext_lemma` for GPT-2 and `frequency_zipf_fineweb_lemma` for Qwen3, against expert count, Jaccard and overlap with the category label, and human typicality. Frequency and expert count are properties of the concept alone, so that panel reports the pooled $\rho$ over all 206 words, labels included, and draws their raw values, while the other three involve a category-relative variable, report the within-category $\rho_W$ over the members and draw the deviations from the category means. The corpus is the config's `frequency_corpus` field, a key of `FREQUENCY_CORPORA`, and the reasons for each corpus are in the dataset and metadata page, section 6.1. The frequency against human typicality panel reads no expert data, so it is identical in every scope, and it is drawn in every scope's figure so each figure reads as a complete row. It reports the same coefficient as the frequency panel of section 2.4.
 
 **Generated data structures.** `frequency_<corpus>_correlations.png` with its wide table `frequency_<corpus>_correlations.csv`, which holds the rank scores of each panel as `<column>_rank_z_vs_<y>` and the drawn residuals of the three within-category panels as `<column>_residual_vs_<y>`, and one `correlation_summary.csv` row per panel named `frequency_<corpus>_vs_<y>`.
 
@@ -733,64 +723,59 @@ $$\rho_{Jf \cdot t} = \operatorname{corr}\big(e(J), e(f)\big) = \dfrac{\rho_{Jf}
 
 The two partials share the three pairwise coefficients but not their numerators, $\rho_{Jt} - \rho_{Jf}\,\rho_{tf}$ against $\rho_{Jf} - \rho_{Jt}\,\rho_{ft}$, so they coincide only when $\rho_{Jt} = \rho_{Jf}$. Read together they apportion the Jaccard signal. If both survive, typicality and frequency each carry their own share. If one vanishes once the other is held fixed, the other accounts for it. The figure shows Jaccard against frequency over all members without control, the uncontrolled reference, and within categories without control and given typicality, with the coverage rule, denominator and permutation p of section 2.4, the frequency being the reassigned variable. No pooled panel involves typicality, which is compared only within a category.
 
-**Generated data structures.** `frequency_<corpus>_partial_correlations.png` and `.csv`, the figure and table of the section 2.4 partials with $t$ and $f$ swapped, written by `plot_frequency_partial_correlations`. The CSV holds `concept`, `category`, `frequency_zipf_<corpus>_lemma`, `jaccard_pct` and `human_typicality`, then the pair `frequency_zipf_<corpus>_lemma_rank_z_<key>` and `jaccard_pct_rank_z_<key>` for each `<key>` of `no_control`, `within` and `within_given_human_typicality`, and the deviations `<column>_residual_within` that the `within` panel draws, the two partial panels drawing their rank residuals. The panels are ordered by increasing $\rho$, and two `correlation_summary.csv` rows carry them, `partial_correlation_jaccard_frequency_no_control` and `partial_correlation_jaccard_frequency_within_given_human_typicality`, while the within-category panel without control is the row `frequency_<corpus>_vs_jaccard` of the grouped figure. The category-indicator rows `partial_correlation_jaccard_frequency_category_only` and `partial_correlation_jaccard_frequency_category`, their CSV columns, the value partial in `pearson_r`, the rank-score panels of 18 October 2026, and until that date the separate `partial_correlation_jaccard_frequency.csv` and `.png`, are **not generated by the current code**, and neither, since 18 November 2026, is the pooled partial given typicality, row `partial_correlation_jaccard_frequency` and CSV key `given_human_typicality`, 0.405 / 0.414 on the v3 trees at AP 0.6, for the reason given in section 2.4.
+**Generated data structures.** `frequency_<corpus>_partial_correlations.png` and `.csv`, the figure and table of the section 2.4 partials with $t$ and $f$ swapped, written by `plot_frequency_partial_correlations`. The CSV holds `concept`, `category`, `frequency_zipf_<corpus>_lemma`, `jaccard_pct` and `human_typicality`, then the pair `frequency_zipf_<corpus>_lemma_rank_z_<key>` and `jaccard_pct_rank_z_<key>` for each `<key>` of `no_control`, `within` and `within_given_human_typicality`, and the deviations `<column>_residual_within` that the `within` panel draws, the two partial panels drawing their rank residuals. The panels are ordered by increasing $\rho$, and two `correlation_summary.csv` rows carry them, `partial_correlation_jaccard_frequency_no_control` and `partial_correlation_jaccard_frequency_within_given_human_typicality`, while the within-category panel without control is the row `frequency_<corpus>_vs_jaccard` of the grouped figure.
 
 #### Category in the partial correlations
 
-**Mathematical formulation.** Until 19 October 2026 category entered both partial figures as a control, one indicator column per category but the first added to the regression of the rank scores taken over all members. That removes each category's mean rank from both variables and fits one common slope for all eight categories, with every category weighted by its spread around its own mean. The current code takes the ranks inside each category instead and fits any control there, so each category has its own slope, and combines the per-category coefficients with weights proportional to the members, which equals the correlation of the rank scores standardised within each category. The two readings agree when the categories share one slope and one spread, and differ by up to 0.09 on these data (`temp_docs/correlation_methods_inventory.md`, Section 3.2). `check_module2_within_category` and `check_module2_frequency` pin the within-category coefficients against per-category computations and the closed form.
+**Mathematical formulation.** Category enters both partial figures through the ranks rather than as a control. The ranks are taken and any control is fitted inside each category, so each category has its own slope, and the per-category coefficients combine with weights proportional to the members, which equals the correlation of the rank scores standardised within each category. Adding one indicator column per category to a regression over all members would instead remove only each category's mean rank and fit one common slope for all eight categories, weighting every category by its spread around its own mean. `check_module2_within_category` and `check_module2_frequency` pin the within-category coefficients against per-category computations and the closed form.
 
-**What it changes.** On the nopad trees at AP 0.6, Qwen3 / GPT-2, Jaccard against human typicality reads 0.448 / 0.258 without control and 0.469 / 0.285 given frequency over all members, unchanged, and 0.432 / 0.306 within categories and 0.525 / 0.347 within categories given frequency, where the indicator version read 0.465 / 0.310 given category and 0.458 / 0.303 given category and frequency. Jaccard against frequency reads 0.227 / 0.272 and 0.273 / 0.297 over all members, unchanged, and 0.403 / 0.385 within categories and 0.328 / 0.312 given typicality within categories, where the indicator version read 0.337 / 0.328 and 0.326 / 0.320. Every within-category value has p 0.0001. Neither association therefore depends on differences between categories.
+**What it shows.** At AP 0.6, Qwen3 / GPT-2, Jaccard against human typicality reads 0.431 / 0.227 within categories and 0.490 / 0.262 within categories given frequency. Jaccard against frequency reads 0.349 / 0.393 over all members, 0.455 / 0.450 within categories and 0.397 / 0.380 within categories given typicality. Every p is at most 0.0014. Neither association therefore depends on differences between categories, and neither explains the other.
 
 ## Results
 
-The concept-level correlations below were read before the switch to Spearman on 17 October 2026, so they are Pearson's $r$ unless marked $\rho$, and the 2.3 figures they mention are the raw versions of that date. They also predate the consolidation of 19 October 2026, so a value whose coefficient or test it redefined is marked **Earlier definition**, followed where known by the current value on the nopad trees at AP 0.6, Qwen3 / GPT-2. All Richie-HSJ figures below come from `research_plots_gpt2_richie_hsj_restructured_final`, whose module 2 was rerun on 7 October 2026, and `research_plots_qwen_base_richie_hsj_FINAL`, written on 8 October 2026, both with the code of that date: 206 words, that is 198 members with both `squash` homonyms and the 8 category labels, layer profiles on the block axis, the 2,418 rated pairs of section 2.3, and the model-matched corpus frequency. Qwen3 means Qwen3-1.7B-Base, the pre-trained checkpoint, throughout, and its comparison with the post-trained Qwen3-1.7B is kept in `fixes.md`, the only page that reports post-trained values. Paragraphs about the 150-concept dataset are marked **Legacy** and describe the analysis sublayer of `research_plots_150_revised_executor_again`, a run of an earlier version of the code that is no longer kept.
+Every value below comes from `research_plots_gpt2_richie_hsj_v3` and `research_plots_qwen_base_richie_hsj_v3`, at the whole-model scope unless a sublayer is named: 206 words, that is 198 members with both `squash` homonyms and the 8 category labels, layer profiles on the block axis, the 2,418 rated pairs of section 2.3, and the corpus frequency matched to each model. Qwen3 means Qwen3-1.7B-Base, the pre-trained checkpoint, throughout. A correlation is Spearman's $\rho$ with a permutation p, whose floor is 0.0001, and $\rho_W$ is the combination of the within-category correlations. Values printed by a one-off script rather than written by the pipeline name the script.
 
 ### Concept-to-label similarity (section 2.1)
 
-**Legacy.** At AP=0.6, across the 147 concept-category pairs of the 150-concept run, Jaccard similarity is consistently low: mean 4.0%, median 2.5%, and 90% of pairs fall below 10%. By the more forgiving overlap-coefficient measure (which ignores how much larger the category's expert set is), the picture improves but is still modest: mean 15.2%, median 10.0%.
-
-So a concept's expert set is, on average, far from identical to its category's expert set (low Jaccard), and even by the containment reading only a limited minority of the smaller set's experts are shared with the other. The bar charts make the pair-to-pair variation visible, but on their own they do not establish whether this is more than chance. Section 2.2's pairwise heatmaps test whether within-category pairs are systematically higher than across-category pairs, which is the sharper version of this question and the place where the categorical signal is clearest.
-
 #### Across AP thresholds
 
-Both metrics decline steadily as the AP threshold tightens, whole model, Richie-HSJ:
-
-| Model | AP | n pairs | Jaccard mean / median | Overlap mean / median | % pairs with jaccard < 10% |
+| Model | AP | n pairs | Jaccard mean / median | Overlap mean / median | % pairs with Jaccard < 10% |
 |---|---|---|---|---|---|
-| GPT-2 | 0.5 | 198 | 7.8% / 7.0% | 23.0% / 22.6% | 69% |
-| GPT-2 | 0.6 | 198 | 5.0% / 3.8% | 20.3% / 17.0% | 85% |
-| GPT-2 | 0.7 | 198 | 3.0% / 0.5% | 14.4% / 4.8% | 90% |
-| GPT-2 | 0.8 | 70 | 2.4% / 0.0% | 11.4% / 0.0% | 90% |
-| GPT-2 | 0.9 | 0 | no output, no category label keeps an expert | | |
-| Qwen3 | 0.5 | 198 | 8.6% / 7.7% | 29.3% / 30.5% | 65% |
-| Qwen3 | 0.6 | 198 | 7.0% / 5.5% | 30.0% / 29.3% | 74% |
-| Qwen3 | 0.7 | 198 | 4.5% / 2.2% | 22.9% / 18.9% | 88% |
-| Qwen3 | 0.8 | 198 | 1.5% / 0.1% | 11.7% / 2.8% | 97% |
-| Qwen3 | 0.9 | 118 | 0.2% / 0.0% | 2.3% / 0.0% | 99% |
+| GPT-2 | 0.5 | 198 | 7.70% / 6.70% | 19.7% / 18.7% | 73% |
+| GPT-2 | 0.6 | 198 | 4.63% / 3.65% | 13.4% / 11.6% | 91% |
+| GPT-2 | 0.7 | 198 | 2.47% / 1.40% | 7.9% / 4.3% | 97% |
+| GPT-2 | 0.8 | 198 | 1.24% / 0.00% | 4.6% / 0.0% | 98% |
+| GPT-2 | 0.9 | 187 | 0.08% / 0.00% | 0.2% / 0.0% | 100% |
+| Qwen3 | 0.5 | 198 | 7.24% / 6.38% | 21.5% / 20.2% | 78% |
+| Qwen3 | 0.6 | 198 | 4.96% / 4.26% | 18.2% / 18.6% | 92% |
+| Qwen3 | 0.7 | 198 | 2.84% / 1.94% | 12.0% / 10.0% | 97% |
+| Qwen3 | 0.8 | 198 | 1.22% / 0.35% | 5.6% / 3.4% | 97% |
+| Qwen3 | 0.9 | 198 | 0.25% / 0.00% | 1.5% / 0.0% | 100% |
 
-Concept-to-own-category identity overlap is low at *every* threshold: even at the most lenient AP=0.5, the median pair shares only 7.0% (GPT-2) or 7.7% (Qwen3) Jaccard, and roughly two thirds of pairs sit below 10%. By AP=0.8 the median concept-category pair shares essentially nothing (median 0.0% GPT-2, 0.1% Qwen3), and at AP=0.9 GPT-2 has no pair left, since none of its category labels keeps an expert. Part of the decline is mechanical, since stricter AP keeps fewer experts per concept overall, shrinking every set and therefore every intersection, and $n$ also shrinks at AP 0.8 and 0.9, mostly because the labels, which hold the smallest expert sets, lose their experts first. The overall conclusion is that a concept and its category-label word recruit largely *different* specific neurons at every threshold tested. The hierarchical relationship, to the extent sections 2.2 to 2.4 detect one, is carried by a modest shared minority of experts rather than by set identity.
+A concept's expert set is far from identical to the set of its category label at every threshold. Even at AP 0.5 the median pair shares only 6.7% (GPT-2) or 6.4% (Qwen3) by the Jaccard index, and about three quarters of the pairs sit below 10%. The overlap coefficient, which ignores how much larger one set is, reads higher but still leaves four fifths of the smaller set unshared on average. By AP 0.8 the median pair shares nothing in GPT-2 and 0.35% in Qwen3. Part of the decline is mechanical, since a stricter threshold keeps fewer experts per word and shrinks every intersection. A concept and the word naming its category therefore recruit largely different units, and the relationship that sections 2.2 to 2.4 detect is carried by a modest shared minority of experts rather than by set identity. Whether that minority exceeds chance is the question of section 2.2, which contrasts pairs within and across categories.
+
+Every category label keeps experts at every threshold in both models. GPT-2 loses 11 members at AP 0.9, whose pairs are the ones missing from the table.
 
 #### Layer-profile agreement
 
-Whole-model scope on the block axis, the default metric `js_distance`. $z$ is undefined for a word holding fewer than 2 experts, so at GPT-2 AP 0.8 it covers 69 of 70 pairs, and at Qwen3 AP 0.8 and 0.9 it covers 170 of 198 and 50 of 118, the first because the label `professions` holds a single expert there.
+The default metric is `js_distance`. $z$ is undefined for a word holding fewer than 2 experts, so at GPT-2 AP 0.9 it covers 106 pairs.
 
 | Model | AP | n | mean Jaccard | mean $S$ | median $S$ | mean $z$ | % of pairs with $z > 0$ |
 |---|---|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 198 | 7.8% | 82.2% | 83.7% | +0.35 | 68% |
-| GPT-2 | 0.6 | 198 | 5.0% | 70.9% | 71.7% | +0.42 | 68% |
-| GPT-2 | 0.7 | 198 | 3.0% | 47.4% | 46.9% | +0.26 | 60% |
-| GPT-2 | 0.8 | 70 | 2.4% | 34.6% | 36.6% | +0.30 | 61% |
-| Qwen3 | 0.5 | 198 | 8.6% | 81.4% | 81.7% | +0.58 | 74% |
-| Qwen3 | 0.6 | 198 | 7.0% | 74.8% | 75.7% | +0.41 | 67% |
-| Qwen3 | 0.7 | 198 | 4.5% | 63.4% | 64.5% | +0.20 | 65% |
-| Qwen3 | 0.8 | 198 | 1.5% | 40.1% | 45.0% | +0.17 | 63% |
-| Qwen3 | 0.9 | 118 | 0.2% | 22.7% | 20.3% | +0.59 | 78% |
+| GPT-2 | 0.5 | 198 | 7.70% | 84.0% | 84.9% | +0.33 | 67% |
+| GPT-2 | 0.6 | 198 | 4.63% | 78.4% | 79.6% | +0.41 | 72% |
+| GPT-2 | 0.7 | 198 | 2.47% | 68.1% | 71.1% | +0.20 | 64% |
+| GPT-2 | 0.8 | 198 | 1.24% | 55.0% | 56.5% | +0.38 | 69% |
+| GPT-2 | 0.9 | 106 | 0.08% | 40.0% | 40.5% | +0.24 | 58% |
+| Qwen3 | 0.5 | 198 | 7.24% | 81.8% | 82.3% | -0.07 | 51% |
+| Qwen3 | 0.6 | 198 | 4.96% | 77.6% | 77.8% | +0.23 | 59% |
+| Qwen3 | 0.7 | 198 | 2.84% | 71.0% | 71.7% | +0.17 | 58% |
+| Qwen3 | 0.8 | 198 | 1.22% | 62.4% | 61.9% | +0.34 | 64% |
+| Qwen3 | 0.9 | 198 | 0.25% | 41.7% | 41.8% | +0.01 | 53% |
 
-Raw $S$ looks far more encouraging than the Jaccard index, 74.8% against 7.0% for Qwen3 at AP=0.6, but that comparison is exactly the one the subchapter warns against, since $S$ is measured against a ceiling every pair approaches for reasons that have nothing to do with the pair. The interpretable column is $z$.
+Raw $S$ looks far more encouraging than the Jaccard index, 77.6% against 4.96% for Qwen3 at AP 0.6, but that comparison is exactly the one the subchapter warns against, since $S$ is measured against a ceiling every pair approaches for reasons that have nothing to do with the pair. The interpretable column is $z$.
 
-On the block axis both architectures show a modest positive agreement. Mean $z$ lies between $+0.17$ and $+0.58$ and between 60 and 74 percent of pairs sit above zero at AP 0.5 to 0.8, so **a concept places its experts at depths somewhat closer to its own category label's than two arbitrary words of the same expert counts do**, but the effect is small, strongest in Qwen3 at AP 0.5 and weakening there steadily to AP 0.8. The strictest rows rest on few pairs, and the surviving words are those with the most experts, whose profiles are the best estimated, so the higher mean at Qwen3 AP 0.9, over 50 pairs, reads as selection rather than as a strengthening. Earlier flat-axis runs, **not generated by the current code**, had read this pairing as a null, a reading the block axis does not support.
-
-Section 2.2 computes the same quantity over all word pairs and finds that same-category member pairs agree on depth more clearly, with a category alignment ROC-AUC of about 0.73 in Qwen3 and 0.60 in GPT-2.
+In GPT-2 the agreement is modest and positive at every threshold, mean $z$ from $+0.20$ to $+0.41$ with 58 to 72 percent of pairs above zero, so a concept places its experts at depths somewhat closer to those of its category label than two arbitrary words of the same expert counts do. In Qwen3 it is weaker and depends on the threshold, absent at AP 0.5 and 0.9 (mean $z$ $-0.07$ and $+0.01$) and small in between ($+0.17$ to $+0.34$). **The depth profile of a category label is therefore at most slightly closer to its members' than chance**, and in Qwen3 not at every threshold. Members of one category agree with each other more clearly, with a category alignment ROC-AUC of 0.68 in Qwen3 and 0.58 in GPT-2 at AP 0.6 (section 2.2).
 
 #### Metric comparison
 
@@ -798,364 +783,327 @@ Section 2.2 computes the same quantity over all word pairs and finds that same-c
 
 | Metric | mean $S$ | median $S$ | mean $z$ | % of pairs with $z > 0$ |
 |---|---|---|---|---|
-| `js_distance` | 82.2 / 81.4 | 83.7 / 81.7 | +0.347 / +0.583 | 68% / 74% |
-| `wasserstein` | 92.4 / 94.4 | 93.6 / 95.4 | +0.246 / +0.377 | 66% / 75% |
-| `cosine` | 91.9 / 91.9 | 93.9 / 93.3 | +0.276 / +0.528 | 73% / 76% |
-| `pearson` | 69.6 / 77.0 | 79.6 / 80.7 | +0.133 / +0.407 | 67% / 73% |
-| `spearman` | 69.9 / 82.7 | 81.2 / 85.7 | +0.115 / +0.217 | 70% / 66% |
-| `js_divergence` | 96.3 / 96.3 | 97.3 / 96.6 | +0.304 / +0.532 | 72% / 77% |
-| `hellinger` | 85.1 / 84.3 | 86.4 / 84.6 | +0.347 / +0.579 | 68% / 74% |
-| `profile_jaccard` | 71.0 / 71.5 | 72.8 / 71.6 | +0.300 / +0.661 | 63% / 75% |
+| `js_distance` | 84.0 / 81.8 | 84.9 / 82.3 | +0.33 / -0.07 | 67% / 51% |
+| `wasserstein` | 92.8 / 94.6 | 93.6 / 95.3 | +0.16 / +0.27 | 63% / 67% |
+| `cosine` | 93.3 / 91.3 | 94.6 / 92.4 | +0.29 / -0.06 | 74% / 52% |
+| `pearson` | 72.0 / 59.8 | 81.9 / 61.7 | +0.17 / -0.31 | 72% / 41% |
+| `spearman` | 69.9 / 65.3 | 82.9 / 67.6 | +0.09 / -0.24 | 69% / 46% |
+| `js_divergence` | 97.1 / 96.3 | 97.7 / 96.9 | +0.31 / -0.10 | 72% / 54% |
+| `hellinger` | 86.6 / 84.8 | 87.4 / 85.2 | +0.33 / -0.07 | 67% / 51% |
+| `profile_jaccard` | 73.6 / 71.2 | 74.7 / 71.2 | +0.32 / -0.11 | 67% / 49% |
 
-Three readings, and the mean $S$ column supports none of them, which is the point of reporting scale separately from orientation. `js_divergence` leads it at 96.3 in both models purely because dropping the square root compresses everything toward the ceiling, and that is a property of the transform rather than of the data.
+The mean $S$ column supports no reading on its own, which is the point of reporting scale separately from orientation. `js_divergence` leads it in both models purely because dropping the square root compresses everything toward the ceiling, a property of the transform rather than of the data.
 
-First, the qualitative conclusion on layer-profile agreement does not depend on the metric. Every metric gives a positive mean $z$, between $+0.12$ and $+0.66$, with the share of pairs above zero between 63 and 77 percent. No measure turns the modest positive into a strong effect and none reverses it.
+First, no metric turns this pairing into a strong effect. In GPT-2 every metric gives a positive mean $z$, between $+0.09$ and $+0.33$. In Qwen3 the sign depends on the metric at this threshold, `wasserstein` alone being positive ($+0.27$, 67% of pairs) while the other seven lie between $-0.31$ and $-0.06$. At AP 0.6 `wasserstein` gives the highest mean $z$ in both models, $+0.43$ each. Since it is the one metric that reads how far apart two profiles lie along depth rather than whether they occupy the same blocks, this suggests that a member and its label place their experts in neighbouring blocks more than in identical ones.
 
-Second, the centred measures are among the weakest on this pairing, $+0.133$ and $+0.115$ for `pearson` and `spearman` in GPT-2 against $+0.347$ for `js_distance`, and $+0.217$ for `spearman` in Qwen3 against $+0.583$, which is what section 2.1's metric argument predicted for them. Removing the global density baseline removes much of what a concept and its category label share.
+Second, the centred measures `pearson` and `spearman` are among the three lowest in GPT-2 and the two lowest in Qwen3, which is what the metric argument of section 2.1 predicted for them, since removing the global density baseline removes much of what a concept and its label share.
 
-Third, `js_distance` and `hellinger` agree within 0.004 on mean $z$ in both models, $+0.347$ against $+0.347$ and $+0.583$ against $+0.579$, despite being different functions. They order the pairs almost identically, so registering both buys very little on this target, and the same near-duplication shows up in section 2.2.
+Third, `js_distance` and `hellinger` agree within 0.002 on mean $z$ in both models despite being different functions, so registering both buys very little on this target, and the same near-duplication shows up in section 2.2.
 
 #### Jaccard against layer profile, concept to label
 
-The concept-to-parent panel of section 2.1 is positive at every threshold the coverage rule admits. **Earlier definition.** Qwen3 gives Pearson $r$ of 0.273, 0.287, 0.368 and 0.261 at AP 0.5 through 0.8 (198 pairs, 170 at AP 0.8), and GPT-2 gives 0.477, 0.314 and 0.517 at AP 0.5 through 0.7 before its coverage falls to 35% at AP 0.8 and the correlation is withheld. Both variables are set relative to the category, so the current panel reports the within-category $\rho_W$, 0.373 / 0.451, where the pooled $\rho$ reads 0.254 / 0.314. At AP 0.9 Qwen3 keeps 25% coverage, below the 75% floor, so its scatter is drawn unfitted, as designed, and GPT-2 has no pair.
+Within categories, members sharing more experts with their label also allocate their experts more like it. $\rho_W$ reads 0.60, 0.62, 0.38 and 0.29 in GPT-2 and 0.52, 0.57, 0.47 and 0.30 in Qwen3 at AP 0.5 to 0.8, every p at 0.0001. At AP 0.9 the association is gone in Qwen3 (0.03, p 0.74), where most members share no unit with their label, and the panel is withheld in GPT-2, whose coverage of 54% falls below the 75% floor.
 
 #### Per category, and the core shared by a whole category
 
-From the final trees. Per category at AP 0.5, the members' median Jaccard with their label runs from 4.6% (professions) to 17.1% (vegetables) in Qwen3 and from 3.5% (furniture) to 13.8% (vegetables) in GPT-2. Within a category the Jaccard follows human typicality clearly in clothing, furniture, professions and vehicles, **Earlier definition**, Pearson $r$ from 0.70 to 0.75 in Qwen3 with $p \le 0.001$, now Spearman's $\rho_k$ from 0.57 to 0.76 in Qwen3 with a permutation p, weakly in birds and sports, not at all in fruit, and slightly in the opposite direction in vegetables ($-0.08$ in Qwen3, $-0.26$ in GPT-2, now $\rho_k$ of $-0.28$ and $-0.43$), where the AP 0.6 appendix figure shows the most typical members, cabbage, turnip and artichoke, sharing fewer experts with the word than spinach, tomato and beans.
+Per category at AP 0.5, the median Jaccard index of the members with their label runs from 4.2% (clothing) to 10.9% (vegetables) in Qwen3 and from 4.5% (furniture) to 11.5% (vegetables) in GPT-2. Within a category it follows human typicality clearly in professions ($\rho_k$ 0.74 in Qwen3 and 0.71 in GPT-2), vehicles (0.75 and 0.50) and clothing (0.60 and 0.49), and in Qwen3 also in furniture (0.48) and birds (0.41), all with p below 0.05. It is not significant in fruit in either model (0.30 and $-0.13$), and in vegetables it points the other way ($-0.41$, p 0.070, and $-0.55$, p 0.013). The AP 0.6 appendix figure shows why, the most typical vegetables, cabbage, turnip and artichoke, sharing fewer experts with the word than spinach, tomato and beans. These typical members hold the larger expert sets in this category (typicality against expert count 0.70 in Qwen3 and 0.41 in GPT-2 at AP 0.6, one-off), and a large set caps the Jaccard index with a smaller label set.
 
 ExpertLens's domain statistics, the `MEAN` rows of `category_core_overlap.csv`:
 
 | Model | AP | shared by four members, $\bar\kappa$ | of which also the label's, $\bar\lambda$ | empty cores | random four, $\bar\kappa$ | categories with a core shared by every member |
 |---|---|---|---|---|---|---|
-| Qwen3 | 0.5 | 1.03% | 73.0% | 1% | < 0.001% | 6: birds 29, clothing 31, fruit 38, professions 1, vegetables 128, vehicles 5 |
-| Qwen3 | 0.6 | 0.50% | 68.9% | 9% | < 0.001% | 2: fruit 1, vegetables 2 |
-| Qwen3 | 0.7 | 0.14% | 55.8% | 45% | < 0.001% | none |
-| GPT-2 | 0.5 | 0.50% | 67.9% | 10% | < 0.001% | 1: clothing 2 |
-| GPT-2 | 0.6 | 0.16% | 65.3% | 55% | < 0.001% | none |
-| GPT-2 | 0.7 | 0.04% | 37.6% | 95% | < 0.001% | none |
+| Qwen3 | 0.5 | 0.92% | 62.2% | 0.1% | < 0.001% | 6: birds 103, clothing 44, fruit 82, professions 1, vegetables 120, vehicles 6 |
+| Qwen3 | 0.6 | 0.36% | 58.1% | 3.1% | < 0.001% | 3: birds 4, clothing 1, vegetables 2 |
+| Qwen3 | 0.7 | 0.08% | 44.2% | 31.2% | < 0.001% | none |
+| GPT-2 | 0.5 | 0.60% | 60.4% | 1.9% | < 0.001% | 4: clothing 2, fruit 1, vegetables 5, vehicles 1 |
+| GPT-2 | 0.6 | 0.16% | 58.0% | 35.7% | < 0.001% | none |
+| GPT-2 | 0.7 | 0.03% | 32.2% | 88.5% | < 0.001% | none |
 
-At AP 0.5 Qwen3 sits near the bottom of ExpertLens's range for the shared core (0.97% to 2.24% in their Table 2) and above it for the label's share (57.85% to 70.41%), and GPT-2 has half the core with a label share inside their range. Four random members from four other categories share practically nothing, as in their baseline. The core empties out quickly as the threshold tightens, nearly half of the Qwen3 draws and almost all GPT-2 draws having no shared neuron at AP 0.7, so this is a lenient-threshold result. The literal version is sharper than anything ExpertLens could report: at AP 0.5 in Qwen3, six categories have neurons that are experts for every single member, 128 of them in vegetables, and the category word holds all of them.
+At AP 0.5 the shared core of Qwen3 lies just below ExpertLens's range (0.97% to 2.24% in their Table 2) and that of GPT-2 at about two thirds of its lower end, while the label's share falls inside their range (57.85% to 70.41%) in both models. Four random members from four other categories share practically nothing, as in their baseline. The core empties out as the threshold tightens, 31% of the Qwen3 draws and 88% of the GPT-2 draws having no shared unit at AP 0.7, so this is a lenient-threshold result. The literal version is sharper. At AP 0.5 in Qwen3 six categories have units that are experts for every single member, and the category word holds most of them, from 71% of the 82 units in fruit to all 103 in birds.
 
 ### Pairwise similarity (section 2.2)
 
-At AP=0.6, the same-category effect is strong in relative terms. Within-category pairs average **5.15%** Jaccard against **0.48%** across categories in Qwen3, a factor of **10.8**, and **3.42%** against **0.36%** in GPT-2, a factor of **9.6**. Same-category concepts share disproportionately many specific (layer, unit) experts, whereas a random different-category pair shares almost none. In absolute terms even within-category similarity is small.
+At AP 0.6 the same-category effect is strong in relative terms. Within-category pairs average **4.71%** Jaccard against **0.63%** across categories in Qwen3, a factor of **7.5**, and **3.67%** against **0.57%** in GPT-2, a factor of **6.5**. Concepts of one category share disproportionately many specific (layer, unit) experts, whereas a random pair from different categories shares almost none. In absolute terms even the within-category similarity is small.
 
-This absolute smallness is the reason the effect is clearer in the tabulated ratio than in the rendered heatmaps. On a 0 to 100 color scale the diagonal, which is 100 by construction, occupies the top of the color range, and nearly every off-diagonal cell, including the elevated same-category ones, falls in the bottom few percent of the scale and appears near-black. The relative signal is therefore evident in the numbers but faint in the image, which is what the category-mean matrix below addresses.
+The ratio also depends on the size of the expert sets. Larger sets overlap more even for unrelated concepts, and since the overlap between categories is close to zero, a small rise in it lowers the ratio markedly. The ratio is therefore read together with the two percentages and the ROC-AUC, and not compared alone across models or runs.
+
+This absolute smallness is the reason the effect is clearer in the tabulated ratio than in the rendered heatmaps. On a 0 to 100 color scale the diagonal, which is 100 by construction, occupies the top of the color range, and nearly every other cell, including the elevated same-category ones, falls in the bottom few percent of the scale and appears near-black. The category-mean matrix below addresses this.
 
 #### Across AP thresholds
 
 | Model | AP | experts | Jaccard within / across | Jaccard ratio |
 |---|---|---|---|---|
-| GPT-2 | 0.5 | 217,149 | 5.86% / 0.91% | 6.4x |
-| GPT-2 | 0.6 | 76,492 | 3.42% / 0.36% | 9.6x |
-| GPT-2 | 0.7 | 29,175 | 1.91% / 0.14% | 13.6x |
-| GPT-2 | 0.8 | 9,278 | 0.88% / 0.04% | 20.0x |
-| GPT-2 | 0.9 | 1,391 | 0.15% / 0.002% | 85.4x |
-| Qwen3 | 0.5 | 1,573,600 | 7.48% / 1.12% | 6.7x |
-| Qwen3 | 0.6 | 569,820 | 5.15% / 0.48% | 10.8x |
-| Qwen3 | 0.7 | 227,691 | 3.27% / 0.20% | 16.4x |
-| Qwen3 | 0.8 | 82,110 | 1.68% / 0.08% | 19.9x |
-| Qwen3 | 0.9 | 16,740 | 0.42% / 0.02% | 18.5x |
+| GPT-2 | 0.5 | 323,957 | 6.67% / 1.24% | 5.4x |
+| GPT-2 | 0.6 | 132,815 | 3.67% / 0.57% | 6.5x |
+| GPT-2 | 0.7 | 59,950 | 1.91% / 0.27% | 7.1x |
+| GPT-2 | 0.8 | 25,445 | 0.91% / 0.12% | 7.8x |
+| GPT-2 | 0.9 | 7,437 | 0.23% / 0.03% | 7.3x |
+| Qwen3 | 0.5 | 2,532,053 | 7.67% / 1.36% | 5.6x |
+| Qwen3 | 0.6 | 1,052,157 | 4.71% / 0.63% | 7.5x |
+| Qwen3 | 0.7 | 483,219 | 2.69% / 0.31% | 8.8x |
+| Qwen3 | 0.8 | 214,626 | 1.35% / 0.14% | 9.5x |
+| Qwen3 | 0.9 | 71,704 | 0.46% / 0.05% | 9.0x |
 
-The pattern is consistent and monotone in both architectures. The *relative* within-versus-across-category effect strengthens markedly as AP tightens, from about 6x to 20x, while the *absolute* similarities shrink toward zero. The experts that survive strict AP filtering are increasingly *category-specific*. The GPT-2 AP=0.9 figure of 85x should not be read as a stronger effect than Qwen3's 18.5x, since its denominator is an across-category mean of 0.002% computed over only 1,391 surviving experts, so the ratio is dominated by how close to zero the denominator has fallen rather than by any gain within categories.
-
-This is the strongest evidence in the analysis suite that the expert space is organized along category lines.
+The relative contrast grows from about 5.5 to between 7.8 and 9.5 as AP tightens from 0.5 to 0.8, while the absolute similarities shrink toward zero, so the experts that survive a strict threshold are more category-specific. The growth stops at AP 0.9 in both models, where most pairs share nothing. This contrast is the strongest evidence in the analysis suite that the expert space is organized along category lines.
 
 #### Layer-profile agreement
 
-The ratio table above is expressed in absolute percentages, which the layer-profile metric cannot be compared against directly, so all three matrices are reduced here to the rank-based category alignment ROC-AUC, which is on one scale and where 0.5 is chance:
+The ratio table is expressed in absolute percentages, with which the layer-profile metric cannot be compared directly, so the matrices are reduced here to the rank-based category alignment ROC-AUC, where 0.5 is chance:
 
 | Model | AP | Jaccard AUC | layer-profile AUC | layer-profile $z$ AUC |
 |---|---|---|---|---|
-| GPT-2 | 0.5 | 0.934 | 0.610 | 0.595 |
-| GPT-2 | 0.6 | 0.882 | 0.602 | 0.605 |
-| GPT-2 | 0.7 | 0.734 | 0.577 | 0.596 |
-| GPT-2 | 0.8 | 0.575 | 0.580 | 0.590 |
-| GPT-2 | 0.9 | 0.506 | 0.576 | 0.573 |
-| Qwen3 | 0.5 | 0.959 | 0.734 | 0.723 |
-| Qwen3 | 0.6 | 0.955 | 0.725 | 0.718 |
-| Qwen3 | 0.7 | 0.927 | 0.720 | 0.715 |
-| Qwen3 | 0.8 | 0.795 | 0.696 | 0.695 |
-| Qwen3 | 0.9 | 0.558 | 0.656 | 0.696 |
+| GPT-2 | 0.5 | 0.945 | 0.583 | 0.572 |
+| GPT-2 | 0.6 | 0.905 | 0.576 | 0.569 |
+| GPT-2 | 0.7 | 0.808 | 0.574 | 0.571 |
+| GPT-2 | 0.8 | 0.661 | 0.563 | 0.564 |
+| GPT-2 | 0.9 | 0.523 | 0.546 | 0.539 |
+| Qwen3 | 0.5 | 0.965 | 0.701 | 0.679 |
+| Qwen3 | 0.6 | 0.960 | 0.680 | 0.671 |
+| Qwen3 | 0.7 | 0.937 | 0.662 | 0.657 |
+| Qwen3 | 0.8 | 0.858 | 0.645 | 0.641 |
+| Qwen3 | 0.9 | 0.660 | 0.618 | 0.616 |
 
-Two readings, and the second is the important one.
+**The Jaccard index is the better category detector at almost every threshold**, 0.960 against 0.680 in Qwen3 and 0.905 against 0.576 in GPT-2 at AP 0.6. Which specific units two concepts share is more diagnostic of category membership than how they distribute their units over depth, and this is the expected result.
 
-At lenient thresholds the Jaccard index is the far better category detector, 0.959 against 0.734 for Qwen3 at AP=0.5. Which specific neurons two concepts share is simply more diagnostic of category membership than how they distribute those neurons over depth, and this is the expected result.
-
-**The ordering reverses at strict thresholds, in both architectures.** Jaccard's AUC collapses to 0.506 (GPT-2) and 0.558 (Qwen3) by AP=0.9, both essentially chance: the expert sets are so thinned that shared-neuron identity carries almost no category information, which is the mirror image of the ratio table above, where the surviving relative effect rests on a handful of pairs sharing anything at all. Layer-profile agreement is nearly flat over the same range, 0.610 to 0.576 in GPT-2 and 0.734 to 0.656 in Qwen3, and its $z$ form is flatter still. The two cross earlier in GPT-2, where they tie at AP 0.8 (0.580 profile against 0.575 Jaccard) and separate at AP 0.9, than in Qwen3, where the profile overtakes only at AP 0.9 (0.656 against 0.558), consistent with GPT-2's expert sets thinning faster at every threshold.
-
-The interpretation is that depth allocation is the more robust carrier of category structure. Two same-category concepts continue to place their experts at similar depths even once the AP filter has stripped away nearly every shared neuron, so the categorical organization of the expert space survives in the layer profile after it has effectively vanished from set identity.
+The layer profile loses less as the threshold tightens, 0.04 in GPT-2 and 0.08 in Qwen3 from AP 0.5 to 0.9, against 0.42 and 0.31 for the Jaccard index. The two nevertheless change places only in GPT-2 at AP 0.9, where both are close to chance (0.546 against 0.523), and in Qwen3 the Jaccard index stays ahead at every threshold (0.660 against 0.618 at AP 0.9). Depth allocation is thus a stable but weak carrier of category structure, and it does not replace set identity once the expert sets are thin.
 
 #### Metric comparison
 
-`layer_profile_measures/heatmaps/profile_metric_comparison.csv`, AP 0.5, GPT-2 / Qwen3. The two human $\rho$ columns are **Earlier definition**, the unweighted mean of the eight per-category $\rho_k$, where the current code reports the pair-weighted $\rho_W$:
+`layer_profile_measures/heatmaps/profile_metric_comparison.csv`, AP 0.5, GPT-2 / Qwen3:
 
-| Metric | category AUC | category AUC, $z$ | human $\rho$ | human $\rho$, $z$ |
+| Metric | category AUC | category AUC, $z$ | human $\rho_W$ | human $\rho_W$, $z$ |
 |---|---|---|---|---|
-| `js_distance` | 0.6098 / 0.7342 | 0.5955 / 0.7226 | 0.0779 / 0.1109 | 0.0708 / 0.1170 |
-| `wasserstein` | 0.5793 / 0.6324 | 0.5700 / 0.6265 | 0.0396 / 0.0580 | 0.0325 / 0.0530 |
-| `cosine` | 0.6041 / 0.7015 | 0.5875 / 0.6888 | 0.0830 / 0.0890 | 0.0695 / 0.0938 |
-| `pearson` | 0.5733 / 0.6736 | 0.5687 / 0.6694 | 0.0652 / 0.1040 | 0.0548 / 0.1115 |
-| `spearman` | 0.5504 / 0.6688 | 0.5522 / 0.6701 | 0.0312 / 0.1172 | 0.0299 / 0.1230 |
-| `js_divergence` | 0.6098 / 0.7342 | 0.5936 / 0.7232 | 0.0779 / 0.1109 | 0.0743 / 0.1144 |
-| `hellinger` | 0.6099 / 0.7345 | 0.5955 / 0.7228 | 0.0779 / 0.1108 | 0.0707 / 0.1176 |
-| `profile_jaccard` | 0.6059 / 0.7273 | 0.5921 / 0.7150 | 0.0828 / 0.1166 | 0.0710 / 0.1221 |
+| `js_distance` | 0.583 / 0.701 | 0.572 / 0.679 | 0.135 / 0.124 | 0.121 / 0.118 |
+| `wasserstein` | 0.569 / 0.622 | 0.561 / 0.609 | 0.136 / 0.077 | 0.128 / 0.073 |
+| `cosine` | 0.578 / 0.681 | 0.563 / 0.657 | 0.130 / 0.117 | 0.110 / 0.117 |
+| `pearson` | 0.560 / 0.678 | 0.552 / 0.656 | 0.095 / 0.118 | 0.085 / 0.113 |
+| `spearman` | 0.548 / 0.675 | 0.556 / 0.647 | 0.068 / 0.116 | 0.087 / 0.104 |
+| `js_divergence` | 0.583 / 0.701 | 0.568 / 0.677 | 0.135 / 0.124 | 0.115 / 0.115 |
+| `hellinger` | 0.583 / 0.701 | 0.572 / 0.679 | 0.135 / 0.124 | 0.121 / 0.118 |
+| `profile_jaccard` | 0.579 / 0.694 | 0.570 / 0.673 | 0.136 / 0.118 | 0.122 / 0.113 |
 
-Four readings.
+First, and as a correctness check rather than a finding, `js_distance` and `js_divergence` agree exactly on both raw columns. They must, since one is a monotone transform of the other and both statistics are rank based. Their $z$ columns differ slightly, which is also correct, because the count-matched null is computed on the raw scale and a monotone transform changes the local standard deviation it divides by.
 
-First, and as a correctness check rather than a finding, `js_distance` and `js_divergence` agree to four decimal places on `category_roc_auc` and exactly on `human_rho` in both models. They must, since one is a monotone transform of the other and both statistics are rank based, so this is the arithmetic confirming itself. Their $z$ columns differ slightly, 0.5955 against 0.5936 in GPT-2, which is also correct: the count-matched null is computed on the raw scale, so a monotone transform changes the local standard deviation it divides by.
+Second, `hellinger` joins them, within 0.0002 on both raw columns, despite being a different function. The divergence family is close to interchangeable on this target, so registering all three buys resolution only for the linear models of module 5.
 
-Second, `hellinger` joins them, 0.6099 and 0.7345 on category AUC, despite being a different function. The divergence family is close to interchangeable on this target, so registering all three buys resolution only for the linear models of module 5.
+Third, the spread across the registry is modest, 0.548 to 0.583 in GPT-2 and 0.622 to 0.701 in Qwen3 on category AUC, and every metric sits far below the Jaccard index's 0.945 and 0.965. The conclusion on layer-profile agreement is a property of the layer profile rather than of any particular way of comparing profiles.
 
-Third, the spread across the whole registry is modest, 0.550 to 0.610 in GPT-2 and 0.632 to 0.735 in Qwen3 on category AUC, and every metric sits far below the Jaccard index's 0.934 and 0.959 on the same scope. The conclusion on layer-profile agreement is a property of the layer profile rather than of any particular way of comparing profiles.
+Fourth, no metric leads on both questions in both models by a margin worth choosing on. The divergence family leads on category AUC in both models and on human agreement in Qwen3, while in GPT-2 `wasserstein`, `profile_jaccard` and the divergence family tie at 0.135 to 0.136 on human agreement. `wasserstein` is last on both questions in Qwen3, so reading depth order gains nothing there. Every human $\rho_W$ stays at or below 0.14, far below the Jaccard index (section 2.3).
 
-Fourth, the two orderings do not agree, which is the reason both columns are reported. The divergence family leads on category AUC, while human agreement is led by `cosine` and `profile_jaccard` in GPT-2 (0.083) and by `spearman` and `profile_jaccard` in Qwen3 (0.117, and 0.123 and 0.122 in their $z$ form). `wasserstein` sits in the bottom three on both questions in both models and last on both in Qwen3, so the one measure that reads depth ORDER gains nothing here, and the natural reading is that what distinguishes two concepts' profiles is which blocks they occupy rather than how far apart those blocks are. Every human $\rho$ stays at or below 0.12, far below the Jaccard index (section 2.3).
+The raw and $z$ columns differ by at most 0.03 on category AUC at this threshold, and by at most 0.02 for `js_distance` at any threshold, so the categorical signal in the layer profile is not an artifact of expert-set size.
 
-That the raw and $z$ columns track each other so closely, never differing by more than 0.02 on category AUC, is itself a useful check. It says the categorical signal in the layer profile is not an artifact of expert-set size, since conditioning on size leaves it intact. The $z$ form overtakes the raw reading at AP 0.8 in GPT-2, ties it there in Qwen3 and leads it by 0.04 at AP 0.9, consistent with size noise diluting the raw reading where expert sets are smallest. GPT-2 at AP 0.9, with 1,391 experts left, is the exception.
+**Per sublayer at AP 0.6**, Qwen3:
 
-**Per sublayer at AP=0.6**, Qwen3, the two metrics agree on the ends of the ranking but differ in spread. The last column is **Earlier definition**, the unweighted mean of the per-category $\rho_k$, and the whole-model $\rho_W$ reads 0.527:
-
-| Scope | experts | Jaccard AUC | layer-profile AUC | human $\rho$, Jaccard (section 2.3) |
+| Scope | experts | Jaccard AUC | layer-profile AUC | human $\rho_W$, Jaccard (section 2.3) |
 |---|---|---|---|---|
-| whole model | 569,820 | 0.955 | 0.725 | 0.503 |
-| mlp.gate_proj | 246,860 | 0.951 | 0.719 | 0.485 |
-| mlp.up_proj | 154,275 | 0.947 | 0.700 | 0.529 |
-| self_attn.o_proj | 62,659 | 0.920 | 0.713 | 0.522 |
-| mlp.down_proj | 44,336 | 0.691 | 0.596 | 0.279 |
-| self_attn.q_proj | 24,348 | 0.786 | 0.642 | 0.349 |
-| self_attn.v_proj | 21,930 | 0.863 | 0.660 | 0.368 |
-| self_attn.k_proj | 15,412 | 0.797 | 0.640 | 0.315 |
+| whole model | 1,052,157 | 0.960 | 0.680 | 0.538 |
+| mlp.gate_proj | 391,939 | 0.962 | 0.676 | 0.494 |
+| mlp.up_proj | 319,227 | 0.955 | 0.646 | 0.560 |
+| mlp.down_proj | 106,354 | 0.780 | 0.588 | 0.375 |
+| self_attn.o_proj | 75,904 | 0.922 | 0.709 | 0.549 |
+| self_attn.q_proj | 66,447 | 0.877 | 0.641 | 0.418 |
+| self_attn.v_proj | 53,311 | 0.903 | 0.661 | 0.477 |
+| self_attn.k_proj | 38,975 | 0.870 | 0.623 | 0.390 |
 
-Both put `mlp.gate_proj` at the top and `mlp.down_proj` at the bottom, consistent with the sublayer informativeness ranking of module 1's section 1.3. The layer-profile AUC has a much narrower range, 0.596 to 0.719 against 0.691 to 0.951, and the reason is sample size rather than resolution. Both scopes bin on the same 28 blocks, since a sublayer scope holds one layer per block, so a sublayer profile has exactly the resolution of the whole-model profile. What separates them is that a sublayer profile is estimated from that sublayer's expert rows alone, a fraction of the word's experts, so it is the noisier estimate of the same quantity and its category alignment compresses toward chance accordingly.
+On the Jaccard index `mlp.gate_proj` leads and matches the whole model, while on the layer profile the attention output projection `self_attn.o_proj` leads. Both put `mlp.down_proj` last. The layer-profile AUC has a much narrower range, 0.588 to 0.709 against 0.780 to 0.962. Every scope bins on the same 28 blocks, since a sublayer scope holds one layer per block, so resolution does not separate them, and neither does sample size alone, because `self_attn.o_proj` reaches the highest layer-profile AUC with a fifth of the experts of `mlp.gate_proj`. The Jaccard ranking does depend on the expert counts, see section 1.3 of module 1.
 
 #### Jaccard against layer-profile agreement over all word pairs
 
-Whole-model scope, over all 21,115 pairs of the 206 words. The Pearson column is **not generated by the current code**.
+Over all 21,115 pairs of the 206 words, every p at 0.0001:
 
-| Model | AP | pairs used | Spearman $\rho$, $J$ vs $S$ | Pearson $r$, $J$ vs $S$ | Spearman $\rho$, $J$ vs $z$ |
-|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 21,115 | 0.31 | 0.265 | 0.24 |
-| GPT-2 | 0.6 | 21,115 | 0.32 | 0.232 | 0.22 |
-| GPT-2 | 0.7 | 21,115 | 0.32 | 0.161 | 0.16 |
-| GPT-2 | 0.8 | 16,653 | 0.22 | 0.116 | 0.11 |
-| GPT-2 | 0.9 | 3,403 | 0.09 | 0.093 | 0.05 |
-| Qwen3 | 0.5 | 21,115 | 0.40 | 0.336 | 0.43 |
-| Qwen3 | 0.6 | 21,115 | 0.36 | 0.273 | 0.36 |
-| Qwen3 | 0.7 | 21,115 | 0.35 | 0.208 | 0.31 |
-| Qwen3 | 0.8 | 20,910 | 0.34 | 0.147 | 0.24 |
-| Qwen3 | 0.9 | 19,110 | 0.17 | 0.082 | 0.12 |
+| Model | AP | pairs used | $\rho$, $J$ against $S$ | $\rho$, $J$ against $z$ |
+|---|---|---|---|---|
+| GPT-2 | 0.5 | 21,115 | 0.29 | 0.19 |
+| GPT-2 | 0.6 | 21,115 | 0.34 | 0.22 |
+| GPT-2 | 0.7 | 21,115 | 0.33 | 0.18 |
+| GPT-2 | 0.8 | 21,115 | 0.31 | 0.13 |
+| GPT-2 | 0.9 | 14,706 | 0.19 | 0.06 |
+| Qwen3 | 0.5 | 21,115 | 0.34 | 0.31 |
+| Qwen3 | 0.6 | 21,115 | 0.35 | 0.30 |
+| Qwen3 | 0.7 | 21,115 | 0.34 | 0.27 |
+| Qwen3 | 0.8 | 21,115 | 0.30 | 0.22 |
+| Qwen3 | 0.9 | 21,115 | 0.29 | 0.13 |
 
-The two metrics are **positively but weakly related, and they diverge further at the strictest threshold**, from $\rho$ between 0.31 and 0.40 at AP 0.5 down to 0.09 and 0.17 at AP 0.9. Sharing neurons and allocating experts to the same depths are therefore largely different things, which is precisely what makes the layer-profile reading worth computing rather than a restatement of the Jaccard index. At the loosest threshold the shared rank variance is about 10 to 16 percent, at the strictest about 1 to 3 percent. The pair count itself is worth noting: GPT-2 drops from 21,115 usable pairs to 3,403 by AP 0.9 while Qwen3 still has 19,110, the same thinning documented in module 1.
+The two measures are **positively but weakly related**, sharing about 8 to 12 percent of their rank variance up to AP 0.8 and 4 to 8 percent at AP 0.9. Sharing units and allocating experts to the same depths are therefore largely different things, which is what makes the layer-profile reading worth computing rather than a restatement of the Jaccard index. GPT-2 drops from 21,115 usable pairs to 14,706 at AP 0.9, where 34 words hold fewer than 2 experts, while Qwen3 keeps every pair.
 
-Pearson sat below Spearman at every threshold, by up to 0.19, the gap widest at AP 0.7 in GPT-2 and at AP 0.8 in Qwen3, which is the expected signature of the non-linearity that motivated reporting the rank statistic alone. The hexbin panels show its source directly. The Jaccard axis is heavily zero-inflated, so a dense column of pairs sits at $J = 0$ spanning most of the range of layer-profile similarity, at AP=0.6 from about 50 to 83% in GPT-2 and 57 to 81% in Qwen3 between its 5th and 95th percentiles. Those are pairs that share no expert at all, which the Jaccard index cannot tell apart, and which the layer-profile metric separates across nearly its whole range. Above $J = 0$ the LOWESS smooth flattened below the least-squares line those figures drew, a line **not generated by the current code**, so a linear fit overstates the association at high Jaccard.
+The hexbin panels show why the association is weak. The Jaccard axis is zero-inflated at stricter thresholds, so a dense column of pairs sits at $J = 0$ across most of the range of layer-profile similarity. At AP 0.8 it holds 81% of the GPT-2 pairs and 41% of the Qwen3 pairs, spanning 27 to 74% and 44 to 76% between its 5th and 95th percentiles. Those pairs share no expert at all, which the Jaccard index cannot tell apart and the layer profile separates.
 
-**Earlier definition.** The Mantel test of the method section, computed from 17 October 2026 and so present only in the nopad trees, puts every p there at the 0.001 floor of its 999 draws except GPT-2 at AP 0.9, where the z panel's Spearman p is 0.005, so even the weakest association is above chance. The current test takes 9,999 draws, so its floor is 0.0001.
+In GPT-2 the association is closer among pairs of one category than across categories, 0.56 against 0.33 at AP 0.6. In Qwen3 the two panels agree, 0.29 and 0.29.
 
-The same-category and different-category panels differ sharply. At AP=0.6 the within-panel least-squares fit, **not generated by the current code**, gave $r = 0.40$ in GPT-2 and 0.28 in Qwen3, while the across-panel gave 0.18 and 0.19. For pairs drawn from different categories the two metrics are close to unrelated.
-
-Substituting $z$ for $S$ lowers the correlation in GPT-2 by 0.04 to 0.16 and in Qwen3 from AP 0.7 by up to 0.10, while raising it slightly in Qwen3 at AP 0.5 and 0.6, so at the stricter thresholds the small shared component between the Jaccard index and the layer profile is partly a common dependence on expert-set size, and removing that dependence makes the two readings more nearly independent still.
+Substituting $z$ for $S$ lowers the correlation at every threshold in both models, by 0.04 to 0.18, so part of the component shared by the two measures is a common dependence on expert-set size.
 
 #### Category-mean matrix
 
-From the final trees. At AP 0.6 the diagonal of `jaccard_category_mean_matrix.csv` runs from 2.66% (furniture) to 7.47% (sports) in Qwen3 and from 1.46% (birds) to 6.22% (sports) in GPT-2, while the median off-diagonal cell is 0.37% and 0.28%. The strongest bridge between categories is fruit and vegetables in both models, 2.85% and 1.53%, followed in Qwen3 by sports and vehicles (0.96%), the link ExpertLens reports through "racing", and in GPT-2 by professions and vehicles (0.74%).
+At AP 0.6 the diagonal of `jaccard_category_mean_matrix.csv` runs from 3.13% (furniture) to 6.37% (vegetables) in Qwen3 and from 2.13% (furniture) to 5.46% (sports) in GPT-2, while the median cell off the diagonal is 0.51% and 0.44%. The strongest bridge between categories is fruit and vegetables in both models, 2.73% and 2.03%, followed in Qwen3 by birds and fruit (1.15%) and then by sports and vehicles (0.89%), the link ExpertLens reports through "racing", and in GPT-2 by professions and vehicles (0.92%) and sports and vehicles (0.90%).
 
 ### Agreement with human similarity (section 2.3)
 
-Whole-model scope, both models, over the 2,418 rated within-category pairs, the two `squash` homonyms joined on their concept keys. A pair drops out when one of its words holds no expert, so 2,114 and 861 pairs enter GPT-2 at AP 0.8 and 0.9 and 2,370 enter Qwen3 at AP 0.9. `mean` is the unweighted average of the eight per-category Spearman correlations, which is the conservative reading, and `pooled` is the correlation over all pairs at once. The `significant` column counts categories whose within-category Mantel test clears p < 0.05, and `layer profile, mean` is the same average for the default metric on the block axis.
+Over the 2,418 rated within-category pairs, the two `squash` homonyms joined on their concept keys. A pair drops out when one of its words holds no expert, so 2,145 pairs enter GPT-2 at AP 0.9, and 1,742 for the layer profile. The significant categories are those whose Mantel test clears p < 0.05, and the p of the Jaccard $\rho_W$ is 0.0001 in every row.
 
-**Earlier definition.** The current code writes neither `pooled` nor `mean`. It combines the categories into the pair-weighted $\rho_W$ with a stratified permutation p, 0.527 / 0.351 with p 0.0001 in both, where `pooled` and `mean` read 0.556 / 0.246 and 0.525 / 0.342 on the same trees, and `mean / ceiling` becomes $\rho_W$ over the pair-weighted ceiling, 0.596 / 0.397. The per-category Mantel test now takes 9,999 draws. GPT-2 birds (p 0.38), fruit (0.0595) and vegetables (0.6565) miss p < 0.05, and every other category of both models clears it, Qwen3 vegetables at 0.0077 and the rest at 0.0001.
-
-| Model | AP | pooled | mean | mean / ceiling | layer profile, mean | significant |
+| Model | AP | Jaccard, $\rho_W$ | $\rho_W$ over ceiling | significant categories | layer profile, $\rho_W$ | p, layer profile |
 |---|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 0.322 | 0.360 | 0.404 | 0.078 | 5/8 |
-| GPT-2 | 0.6 | 0.244 | 0.339 | 0.381 | 0.090 | 5/8 |
-| GPT-2 | 0.7 | 0.186 | 0.312 | 0.350 | 0.081 | 6/8 |
-| GPT-2 | 0.8 | 0.240 | 0.287 | 0.322 | 0.105 | 5/8 |
-| GPT-2 | 0.9 | 0.185 | 0.192 | 0.216 | 0.046 | 2/8 |
-| Qwen3 | 0.5 | 0.620 | 0.532 | 0.597 | 0.111 | 8/8 |
-| Qwen3 | 0.6 | 0.546 | 0.503 | 0.564 | 0.096 | 8/8 |
-| Qwen3 | 0.7 | 0.499 | 0.532 | 0.597 | 0.100 | 8/8 |
-| Qwen3 | 0.8 | 0.476 | 0.529 | 0.594 | 0.100 | 8/8 |
-| Qwen3 | 0.9 | 0.326 | 0.333 | 0.374 | 0.139 | 8/8 |
+| GPT-2 | 0.5 | 0.376 | 0.40 | 5/8 | 0.135 | 0.0001 |
+| GPT-2 | 0.6 | 0.342 | 0.36 | 5/8 | 0.116 | 0.0001 |
+| GPT-2 | 0.7 | 0.312 | 0.33 | 5/8 | 0.085 | 0.0024 |
+| GPT-2 | 0.8 | 0.291 | 0.31 | 6/8 | 0.061 | 0.0351 |
+| GPT-2 | 0.9 | 0.168 | 0.18 | 3/8 | 0.083 | 0.0101 |
+| Qwen3 | 0.5 | 0.549 | 0.58 | 8/8 | 0.124 | 0.0001 |
+| Qwen3 | 0.6 | 0.538 | 0.57 | 8/8 | 0.130 | 0.0001 |
+| Qwen3 | 0.7 | 0.552 | 0.59 | 8/8 | 0.123 | 0.0001 |
+| Qwen3 | 0.8 | 0.531 | 0.56 | 8/8 | 0.105 | 0.0002 |
+| Qwen3 | 0.9 | 0.411 | 0.44 | 8/8 | 0.112 | 0.0003 |
 
-**Expert-set overlap does predict human similarity judgments.** On Qwen3 the agreement reaches 0.532 at AP 0.5, which is 60 percent of what the raters themselves achieve, and every one of the eight categories is individually significant at every threshold. Per category at AP 0.5 it runs from 0.35 for `vegetables` to 0.72 for `vehicles`, and in GPT-2 from 0.00 for `vegetables` to 0.65 for `professions`. This is a within-category result, so none of it rests on the easy across-category contrast. How much of it the probing text already carries is measured below, and that reading changes its interpretation.
+**Expert-set overlap does predict human similarity judgments.** In Qwen3 $\rho_W$ stays between 0.53 and 0.55 from AP 0.5 to 0.8, which is 56 to 59 percent of the noise ceiling, and every one of the eight categories is individually significant at every threshold. Per category at AP 0.6 it runs from 0.34 for `vegetables` to 0.74 for `vehicles`. In GPT-2 it runs from $-0.08$ for `vegetables` to 0.66 for `professions`, and birds (p 0.87), fruit (0.19) and vegetables (0.52) are not significant. This is a within-category result, so none of it rests on the easy contrast across categories. How much of it the probing text already carries is measured below, and that reading changes its interpretation.
 
-**The agreement is far more robust to thresholding than category alignment is.** The category alignment ROC-AUC of section 2.2 collapses to near chance by AP 0.9, 0.558 on Qwen3 and 0.506 on GPT-2, while human agreement over the same expert sets is still 0.333 and 0.192. Whatever survives strict filtering continues to carry graded similarity information after it has stopped carrying the category partition.
+**The agreement resists thresholding better than category alignment does.** In Qwen3 $\rho_W$ changes by 0.02 from AP 0.5 to 0.8 while the Jaccard AUC of section 2.2 falls from 0.965 to 0.859, and at AP 0.9 it is still 0.41. In GPT-2 at AP 0.9 the AUC is close to chance (0.523), while $\rho_W$ is 0.17 and significant. Whatever survives strict filtering continues to carry graded similarity information.
 
-**Layer-profile agreement does not transfer to human judgments.** On the block axis it sits between 0.10 and 0.14 in Qwen3 and between 0.05 and 0.11 in GPT-2, far below the Jaccard column, and it is the weaker reading at every threshold in both models. This is consistent with module 5's finding that the layer profile carries no ordering information on its own.
+**Layer-profile agreement transfers to human judgments only weakly.** Its $\rho_W$ lies between 0.10 and 0.13 in Qwen3 and between 0.06 and 0.14 in GPT-2, significant at every threshold but far below the Jaccard column, and at AP 0.6 only two categories in Qwen3 and three in GPT-2 are significant on their own. Module 5 finds that it adds nothing to the Jaccard index.
 
-**The two architectures differ by more than a constant.** Qwen3's mean agreement is 1.5 to 1.8 times GPT-2's at every threshold. Since both were run on identical sentences and identical human ratings, the gap is a property of the models, and it goes the same way as the expert counts: the larger model has more units clearing the AP bar, so its expert sets are better estimated.
+**The two architectures differ by more than a constant.** The agreement of Qwen3 is 1.5 to 1.8 times that of GPT-2 up to AP 0.8 and 2.4 times at AP 0.9. Both models read identical sentences and are compared with identical ratings, so the gap is a property of the models, and it goes the same way as the expert counts, the larger model having more units that clear the AP bar.
 
 #### How much of the agreement the probing text carries
 
-From the final trees, `POOLED_MEAN` rows of `human_similarity_text_baseline.csv`, each a mean of eight within-category Spearman correlations. The text column changes only at AP 0.9, where pairs whose words lost every expert drop out.
+The `WEIGHTED_MEAN` rows of `human_similarity_text_baseline.csv`. The text column changes only at GPT-2 AP 0.9, where the pairs of words without experts drop out.
 
-**Earlier definition.** The current code writes a `WEIGHTED_MEAN` row in place of `POOLED_MEAN`, the pair-weighted $\rho_W$, and gives the text partial a stratified permutation p. It reads 0.631 for the text against humans, 0.527 / 0.351 for the Jaccard against humans, 0.682 / 0.466 for the Jaccard against the text, and 0.186 / 0.111 for the partial, with p 0.0001 / 0.0003. The per-category partials keep their values.
+| Model | AP | text against humans | Jaccard against humans | Jaccard against text | Jaccard against humans, text partialled out | p of the partial |
+|---|---|---|---|---|---|---|
+| GPT-2 | 0.5 | 0.627 | 0.376 | 0.503 | 0.117 | 0.0001 |
+| GPT-2 | 0.6 | 0.627 | 0.342 | 0.417 | 0.140 | 0.0001 |
+| GPT-2 | 0.7 | 0.627 | 0.312 | 0.349 | 0.147 | 0.0001 |
+| GPT-2 | 0.8 | 0.627 | 0.291 | 0.289 | 0.160 | 0.0001 |
+| GPT-2 | 0.9 | 0.617 | 0.168 | 0.203 | 0.058 | 0.0192 |
+| Qwen3 | 0.5 | 0.627 | 0.549 | 0.723 | 0.193 | 0.0001 |
+| Qwen3 | 0.6 | 0.627 | 0.538 | 0.678 | 0.217 | 0.0001 |
+| Qwen3 | 0.7 | 0.627 | 0.552 | 0.634 | 0.276 | 0.0001 |
+| Qwen3 | 0.8 | 0.627 | 0.531 | 0.556 | 0.297 | 0.0001 |
+| Qwen3 | 0.9 | 0.627 | 0.411 | 0.377 | 0.249 | 0.0001 |
 
-| Model | AP | text against humans | Jaccard against humans | Jaccard against text | Jaccard against humans, text partialled out |
-|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 0.643 | 0.360 | 0.488 | 0.097 |
-| GPT-2 | 0.6 | 0.643 | 0.339 | 0.444 | 0.103 |
-| GPT-2 | 0.7 | 0.643 | 0.312 | 0.362 | 0.131 |
-| GPT-2 | 0.8 | 0.643 | 0.287 | 0.297 | 0.148 |
-| GPT-2 | 0.9 | 0.591 | 0.192 | 0.143 | 0.131 |
-| Qwen3 | 0.5 | 0.643 | 0.532 | 0.710 | 0.147 |
-| Qwen3 | 0.6 | 0.643 | 0.503 | 0.676 | 0.139 |
-| Qwen3 | 0.7 | 0.643 | 0.532 | 0.671 | 0.194 |
-| Qwen3 | 0.8 | 0.643 | 0.529 | 0.578 | 0.266 |
-| Qwen3 | 0.9 | 0.639 | 0.333 | 0.316 | 0.191 |
+The text alone matches the human ratings better than any expert measure, and the expert Jaccard index follows the text closely, at 0.72 in Qwen3 and 0.50 in GPT-2 at AP 0.5. With the text partialled out, the agreement of the experts with people falls at AP 0.6 from 0.54 to 0.22 in Qwen3 and from 0.34 to 0.14 in GPT-2, so most of the agreement reported above is inherited from the sentences the experts were selected with. The remainder is significant in every row.
 
-The text alone matches the human ratings better than any expert measure, and the expert Jaccard follows the text closely, at 0.71 in Qwen3 and 0.49 in GPT-2 at AP 0.5. Once the text is partialled out, the experts' agreement with people falls to 0.15 in Qwen3 and 0.10 in GPT-2, so most of the agreement reported above is inherited from the sentences the experts were selected with. What remains sits mostly in professions and vehicles (0.36 and 0.39 in Qwen3 at AP 0.6, 0.45 and 0.12 in GPT-2), with smaller amounts in furniture and sports and essentially none in fruit and vegetables. The per-category permutation p of the current code, on the nopad trees at AP 0.6, confirms it: professions and vehicles reach 0.0001 in Qwen3 and professions in GPT-2, furniture 0.017 and 0.014, and every other category stays above 0.08. These p reassign the Jaccard among the members while the text stays in place, a scheme that runs slightly liberal when the two predictors are correlated (Legendre 2000), about 0.06 to 0.08 for a nominal 0.05 in simulations at Jaccard-text correlations of 0.5 to 0.8, against per-category correlations of 0.48 to 0.87 on Qwen3 and 0.06 to 0.80 on GPT-2, so only the categories at the floor carry a firm result, and furniture's 0.017 and 0.014 read as suggestive. The partial grows at stricter thresholds, to 0.27 in Qwen3 at AP 0.8, because the experts' correlation with the text falls faster than their correlation with people, so the most selective experts are also the least text-like. Every human-alignment statement of this section should be read next to these columns.
+Per category at AP 0.6, what remains is largest in professions (0.41 in Qwen3 and 0.43 in GPT-2, both p 0.0001). In Qwen3 vehicles follow (0.40, p 0.0001), then fruit (0.26, p 0.0035), clothing (0.19, p 0.0029) and birds (0.13, p 0.040), while furniture (p 0.062), sports (p 0.14) and vegetables (p 0.81) are not significant. In GPT-2 only furniture joins professions (0.31, p 0.0025). These p relabel the members in the Jaccard matrix while the text stays in place. Permuting the residuals instead, the scheme Legendre (2000) recommends in general, gives a smaller or similar p in every category on these data and adds furniture and sports in Qwen3 and sports and vehicles in GPT-2 (one-off, `temp_docs/partial_test_2026-11-23/`), so the reported test is the stricter of the two here.
+
+The partial grows at stricter thresholds, to 0.30 in Qwen3 and 0.16 in GPT-2 at AP 0.8, because the experts' correlation with the text falls faster than their correlation with people, so the more selective experts are also the less text-like. Every human-alignment statement of this section should be read next to these columns.
 
 #### Member and pair-specific parts
 
-From the final trees, `POOLED_MEAN` rows of `human_similarity_decomposition.csv`, means over the eight categories. The two parts add up to the `mean` column of the first table. **Earlier definition.** The current code writes a `WEIGHTED_MEAN` row in place of `POOLED_MEAN`, weighted by pairs, or by members for the member-level columns, so the two parts add up to $\rho_W$, 0.527 = 0.158 + 0.369 in Qwen3 and 0.351 = 0.106 + 0.245 in GPT-2 on the nopad trees at AP 0.6. At strict thresholds the typicality columns average only the categories in which some members still share units with the label, two of the eight in Qwen3 at AP 0.9 and in GPT-2 at AP 0.8, and none in GPT-2 at AP 0.9.
+The `WEIGHTED_MEAN` rows of `human_similarity_decomposition.csv`, weighted by pairs, or by members for the two last columns. The two parts add up to $\rho_W$. At AP 0.9 the last column averages only the categories in which some members still share units with the label.
 
-| Model | AP | rho | member part | pair part | member share, Jaccard | member share, ratings | member r | pair r | member r, text out | pair r, text out | typicality vs label Jaccard | centrality vs label Jaccard |
+| Model | AP | $\rho_W$ | member part | pair part | member share, Jaccard | member share, ratings | member r | pair r | member r, text out | pair r, text out | typicality against centrality | centrality against label Jaccard |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 0.360 | 0.096 | 0.264 | 0.583 | 0.279 | 0.286 | 0.469 | 0.078 | 0.159 | 0.350 | 0.818 |
-| GPT-2 | 0.6 | 0.339 | 0.094 | 0.245 | 0.542 | 0.279 | 0.285 | 0.421 | 0.080 | 0.156 | 0.346 | 0.787 |
-| GPT-2 | 0.7 | 0.312 | 0.077 | 0.235 | 0.369 | 0.279 | 0.250 | 0.350 | 0.111 | 0.124 | 0.281 | 0.551 |
-| GPT-2 | 0.8 | 0.287 | 0.081 | 0.206 | 0.270 | 0.294 | 0.269 | 0.285 | 0.193 | 0.101 | 0.470 | 0.642 |
-| GPT-2 | 0.9 | 0.192 | 0.043 | 0.149 | 0.205 | 0.324 | 0.092 | 0.206 | 0.103 | 0.070 | n/a | n/a |
-| Qwen3 | 0.5 | 0.532 | 0.167 | 0.365 | 0.496 | 0.279 | 0.478 | 0.607 | 0.094 | 0.220 | 0.468 | 0.746 |
-| Qwen3 | 0.6 | 0.503 | 0.152 | 0.350 | 0.509 | 0.279 | 0.439 | 0.590 | 0.078 | 0.229 | 0.460 | 0.800 |
-| Qwen3 | 0.7 | 0.532 | 0.158 | 0.374 | 0.438 | 0.279 | 0.470 | 0.590 | 0.134 | 0.246 | 0.500 | 0.773 |
-| Qwen3 | 0.8 | 0.529 | 0.121 | 0.408 | 0.284 | 0.279 | 0.438 | 0.570 | 0.164 | 0.276 | 0.472 | 0.686 |
-| Qwen3 | 0.9 | 0.333 | 0.034 | 0.299 | 0.133 | 0.281 | 0.193 | 0.376 | 0.148 | 0.163 | 0.113 | 0.156 |
+| GPT-2 | 0.5 | 0.376 | 0.097 | 0.279 | 0.563 | 0.254 | 0.289 | 0.481 | 0.094 | 0.173 | 0.246 | 0.804 |
+| GPT-2 | 0.6 | 0.342 | 0.082 | 0.260 | 0.530 | 0.254 | 0.250 | 0.434 | 0.109 | 0.188 | 0.237 | 0.772 |
+| GPT-2 | 0.7 | 0.312 | 0.061 | 0.252 | 0.423 | 0.254 | 0.213 | 0.381 | 0.118 | 0.158 | 0.201 | 0.699 |
+| GPT-2 | 0.8 | 0.291 | 0.048 | 0.244 | 0.281 | 0.254 | 0.199 | 0.324 | 0.111 | 0.151 | 0.168 | 0.462 |
+| GPT-2 | 0.9 | 0.168 | 0.038 | 0.130 | 0.184 | 0.247 | 0.152 | 0.164 | 0.094 | 0.026 | 0.171 | 0.282 |
+| Qwen3 | 0.5 | 0.549 | 0.154 | 0.395 | 0.446 | 0.254 | 0.478 | 0.614 | 0.111 | 0.254 | 0.479 | 0.705 |
+| Qwen3 | 0.6 | 0.538 | 0.151 | 0.387 | 0.437 | 0.254 | 0.474 | 0.601 | 0.153 | 0.277 | 0.468 | 0.715 |
+| Qwen3 | 0.7 | 0.552 | 0.141 | 0.411 | 0.382 | 0.254 | 0.469 | 0.610 | 0.204 | 0.315 | 0.450 | 0.667 |
+| Qwen3 | 0.8 | 0.531 | 0.101 | 0.429 | 0.276 | 0.254 | 0.393 | 0.586 | 0.195 | 0.299 | 0.409 | 0.534 |
+| Qwen3 | 0.9 | 0.411 | 0.047 | 0.364 | 0.203 | 0.254 | 0.199 | 0.472 | 0.098 | 0.249 | 0.340 | 0.305 |
 
-**Typicality carries about a quarter to a third of the agreement.** From AP 0.5 to 0.8 the member part is 23 to 31 percent of rho in both models, so most of the expert-human agreement concerns which members go together rather than which members are typical. Only 28 percent of the variance of the ranked ratings is of the typicality kind, while about half of the Jaccard variance is member centrality at AP 0.5 and 0.6, a share that falls at strict thresholds as the expert sets shrink. The pair correlation also exceeds the member correlation at every threshold in both models.
+**Typicality carries about a quarter of the agreement at most thresholds, and less at strict ones.** From AP 0.5 to 0.8 the member part is 16 to 28 percent of $\rho_W$ in both models, so most of the agreement concerns which members go together rather than which members are typical. Only 25 percent of the variance of the ranked ratings is of the member kind, while about half of the Jaccard variance is member centrality at AP 0.5 and 0.6, a share that falls at strict thresholds as the expert sets shrink. The pair correlation also exceeds the member correlation at every threshold in both models.
 
-**What survives the text is mostly pair-specific.** With the text's own components partialled out, the member correlation falls from 0.44 to 0.08 in Qwen3 and from 0.29 to 0.08 in GPT-2 at AP 0.6, the pair correlation from 0.59 to 0.23 and from 0.42 to 0.16. The residual agreement of the text-baseline table therefore lies in the similarity of particular pairs and hardly at all in typicality.
+**What survives the text is mostly pair-specific.** With the text's own components partialled out, the member correlation falls at AP 0.6 from 0.47 to 0.15 in Qwen3 and from 0.25 to 0.11 in GPT-2, and the pair correlation from 0.60 to 0.28 and from 0.43 to 0.19. The agreement that remains lies more in the similarity of particular pairs than in typicality, except in GPT-2 at AP 0.9.
 
-**The label's overlap stands in for centrality.** Within categories, a member's Jaccard index with its category label correlates at 0.80 and 0.79 with its mean Jaccard index with the other members at AP 0.6, so the label's expert set sits near the centre of its members' expert sets. Typicality against the label's Jaccard (0.46 and 0.35) therefore reads the member part of this table rather than an independent result, and across the eight categories the per-category rho and the per-category typicality correlation agree at 0.92 in Qwen3 and 0.94 in GPT-2.
+**The label's overlap stands in for centrality.** Within categories, a member's Jaccard index with its category label correlates at 0.71 in Qwen3 and 0.77 in GPT-2 with its mean Jaccard index with the other members at AP 0.6, so the label's expert set sits near the centre of its members' expert sets. Typicality against the label's Jaccard index (0.43 and 0.23) is therefore mostly a second reading of the member part. With the centrality partialled out it falls to 0.18 (p 0.013) and 0.05 (p 0.46, one-off, `temp_docs/chapter3_v3_values_2026-11-07/typicality_centrality_partial.py`), and across the eight categories $\rho_k$ and the typicality correlation of the category agree at $\rho$ 0.90 in Qwen3 and 0.93 in GPT-2.
 
-**A caution for reading the sublayer table of section 2.2.** The sublayer with the best category alignment is not the one that best matches human judgment. In the unweighted means of the reference tree (**Earlier definition**), at AP 0.5 on Qwen3, `mlp.gate_proj` leads on category alignment (AUC 0.958) but reaches only 0.488 against the human ratings, while `self_attn.o_proj` scores 0.949 and 0.608 respectively, and at AP 0.6 `mlp.up_proj` reaches 0.529 against 0.485 for `mlp.gate_proj`. Recovering a partition and reproducing graded similarity are different tasks and the same sublayer need not win both.
+**A caution for reading the sublayer table of section 2.2.** The sublayer with the best category alignment is not the one that best matches human judgment. In Qwen3 `mlp.gate_proj` leads on category alignment at AP 0.5 (AUC 0.967) but reaches only 0.495 against the human ratings, while `self_attn.o_proj` scores 0.960 and 0.619, and at AP 0.6 `mlp.up_proj` reaches 0.560 against 0.494 for `mlp.gate_proj`. Recovering a partition and reproducing graded similarity are different tasks, and the same sublayer need not win both.
 
 ### Cosine typicality (section 2.4)
 
-*Scope note.* The 150-concept figures below are **legacy** and use 17 categories and the analysis sublayer only. The Richie-HSJ table is whole-model scope, 198 members across 8 categories, with `typicality_HSJ_pairwise` as the human measure.
+Global cosine typicality against human typicality, $\rho_W$ over the members and the number of categories by sign:
 
-**The two datasets give opposite answers, and this is the most consequential disagreement in the analysis suite.** Both are reported here rather than reconciling them, since the difference is real and its cause is not isolated to one factor.
-
-#### The 150-concept run, 17 categories, analysis sublayer (legacy)
-
-At AP=0.6, pooled across all 147 concept-category rows, the correlation between Human Typicality and global Cosine Typicality is **r=-0.001, p=0.99, no relationship at all**, and the pooled value moves monotonically from weakly positive to significantly negative as AP tightens (0.091, -0.001, -0.101, -0.149, -0.242 across AP 0.5 to 0.9), the last being significant at p=0.011. The number of categories with any positive correlation shrinks steadily (10, 9, 7, 5, 4 of 17), and by AP=0.9 zero categories are significantly positive while 3 are significantly negative. `weapon` is positive and significant at every AP from 0.5 to 0.8 (r=0.87 to 0.79), while `container` is negative and significant at every AP (r=-0.68 to -0.96).
-
-#### The Richie-HSJ runs, 8 categories, whole model
-
-**Earlier definition.** The pooled $r$ below mixes the eight categories, while human typicality is set relative to its category, so the current code reports the within-category $\rho_W$ with a stratified permutation p, 0.407 / 0.284 with p 0.0001 on the nopad trees at AP 0.6. The per-category counts and the table after them rest on Pearson's $r$, which the current code replaces by Spearman's $\rho_k$ with a permutation p.
-
-| Model | AP | n | Pooled r | p | Positive / 8 | Sig. positive | Sig. negative |
+| Model | AP | n | $\rho_W$ | p | Positive | Sig. positive | Sig. negative |
 |---|---|---|---|---|---|---|---|
-| GPT-2 | 0.5 | 198 | +0.220 | 0.002 | 6 | 3 | 0 |
-| GPT-2 | 0.6 | 198 | +0.180 | 0.011 | 7 | 4 | 0 |
-| GPT-2 | 0.7 | 198 | +0.124 | 0.082 | 7 | 2 | 0 |
-| GPT-2 | 0.8 | 186 | +0.137 | 0.063 | 6 | 2 | 0 |
-| GPT-2 | 0.9 | 115 | +0.105 | 0.26 | 4 | 0 | 1 |
-| Qwen3 | 0.5 | 198 | +0.452 | <0.001 | 8 | 4 | 0 |
-| Qwen3 | 0.6 | 198 | +0.386 | <0.001 | 8 | 5 | 0 |
-| Qwen3 | 0.7 | 198 | +0.288 | <0.001 | 7 | 6 | 0 |
-| Qwen3 | 0.8 | 198 | +0.194 | 0.006 | 6 | 3 | 0 |
-| Qwen3 | 0.9 | 196 | +0.042 | 0.56 | 4 | 1 | 0 |
+| GPT-2 | 0.5 | 198 | +0.26 | 0.0005 | 6/8 | 4 | 0 |
+| GPT-2 | 0.6 | 198 | +0.22 | 0.0025 | 6/8 | 3 | 0 |
+| GPT-2 | 0.7 | 198 | +0.18 | 0.0110 | 5/8 | 2 | 0 |
+| GPT-2 | 0.8 | 198 | +0.08 | 0.2387 | 4/8 | 1 | 0 |
+| GPT-2 | 0.9 | 187 | +0.07 | 0.3457 | 5/8 | 0 | 0 |
+| Qwen3 | 0.5 | 198 | +0.44 | 0.0001 | 8/8 | 4 | 0 |
+| Qwen3 | 0.6 | 198 | +0.41 | 0.0001 | 7/8 | 5 | 0 |
+| Qwen3 | 0.7 | 198 | +0.30 | 0.0002 | 6/8 | 4 | 0 |
+| Qwen3 | 0.8 | 198 | +0.19 | 0.0110 | 5/8 | 2 | 0 |
+| Qwen3 | 0.9 | 198 | +0.03 | 0.6550 | 4/8 | 2 | 1 |
 
-Here the pooled correlation is **positive in both models at every threshold**, significant from AP 0.5 to 0.8 in Qwen3 (0.45 down to 0.19) but only at AP 0.5 and 0.6 in GPT-2 (0.22 and 0.18), and there is not a single significantly negative category anywhere in the sweep except GPT-2's `vehicles` at AP 0.9. The decay toward zero at AP 0.9 is the familiar thinning effect rather than a reversal.
+The association is **positive in both models at every threshold**, significant from AP 0.5 to 0.8 in Qwen3 (0.44 down to 0.19) and from AP 0.5 to 0.7 in GPT-2 (0.26 down to 0.18). The decay toward zero at AP 0.9 is the thinning of the expert sets.
 
-Per-category correlations (AP 0.5 / 0.6 / 0.7 / 0.8, asterisk marks p<0.05):
+Per category, $\rho_k$ at AP 0.5, 0.6, 0.7 and 0.8, an asterisk marking p < 0.05:
 
 | Category | GPT-2 | Qwen3 |
 |---|---|---|
-| professions | +0.69* +0.66* +0.61* +0.55* | +0.62* +0.65* +0.68* +0.66* |
-| sports | +0.39* +0.43* +0.48* +0.58* | +0.32 +0.36 +0.43* +0.47* |
-| vegetables | +0.13 +0.27 +0.40 +0.31 | +0.61* +0.61* +0.67* +0.54* |
-| fruit | +0.31 +0.43* +0.34 +0.32 | +0.70* +0.67* +0.55* +0.35 |
-| clothing | +0.48* +0.40* +0.16 -0.01 | +0.60* +0.59* +0.50* +0.13 |
-| vehicles | +0.25 +0.20 +0.02 +0.07 | +0.28 +0.44* +0.50* +0.39 |
-| birds | -0.09 +0.00 +0.02 +0.05 | +0.28 +0.28 +0.12 -0.05 |
-| furniture | -0.07 -0.20 -0.34 -0.28 | +0.25 +0.02 -0.13 -0.19 |
+| professions | +0.72* +0.70* +0.67* +0.52* | +0.74* +0.71* +0.65* +0.64* |
+| sports | +0.43* +0.42* +0.44* +0.26 | +0.44* +0.45* +0.41* +0.37 |
+| fruit | +0.22 +0.42 +0.26 +0.14 | +0.82* +0.69* +0.58* +0.36 |
+| clothing | +0.49* +0.39* +0.15 -0.03 | +0.51* +0.45* +0.26 -0.07 |
+| vehicles | +0.27 +0.05 -0.04 -0.07 | +0.26 +0.38 +0.32 +0.19 |
+| furniture | +0.51* +0.00 -0.12 -0.37 | +0.42 +0.25 -0.11 -0.31 |
+| vegetables | -0.36 -0.12 +0.20 +0.30 | +0.29 +0.56* +0.63* +0.68* |
+| birds | -0.27 -0.23 -0.17 -0.14 | +0.10 -0.11 -0.24 -0.28 |
 
-`professions` and `sports` are positive in both architectures from AP 0.5 to 0.8, and `furniture` is the one category that trends negative in both, from AP 0.5 in GPT-2 and from AP 0.7 in Qwen3, though never significantly.
+Professions and sports are positive in both models at all four thresholds, and so is fruit, significantly so only in Qwen3. Birds are negative in GPT-2 and in Qwen3 from AP 0.6, and furniture turns negative at AP 0.7 and above in both, though none of these values is significant up to AP 0.8. The only significantly negative category in the sweep is furniture in Qwen3 at AP 0.9 ($-0.52$).
 
-#### Reading the disagreement
-
-Three things differ between the legacy 150-concept run and the Richie-HSJ runs at once, so the reversal cannot be attributed to any single one: the stimulus set (150 concepts across 17 categories versus Richie-HSJ's 198 members across 8), the analysis scope (single sublayer versus whole model), and the human measure (`typicality` versus `typicality_HSJ_pairwise`). The Richie-HSJ result additionally benefits from the word-sense correction documented in `fixes.md`, which raised category alignment across the board.
-
-The defensible statement is therefore narrower than either run alone suggests: **on the Richie-HSJ norms, with whole-model expert sets, model-derived cosine typicality recovers human typicality judgments at a modest level, reliably in Qwen3 and only at the lenient thresholds in GPT-2**, and the earlier negative result should be scoped to the 150-concept dataset and its single-sublayer view rather than treated as the general finding. A direct test of which factor drives the difference would require rerunning the 150-concept dataset at whole-model scope, which has not been done.
+On the Richie-HSJ norms, cosine typicality thus recovers human typicality at a modest level, at the lenient thresholds and more strongly in Qwen3.
 
 ### Typicality and frequency correlations (sections 2.4 and 2.5)
 
-*Scope note.* Whole-model scope, 206 words, that is 198 members plus the 8 category labels, frequency on the Zipf scale of the corpus matched to each model, OpenWebText for GPT-2 and FineWeb for Qwen3. A "gated" cell is withheld by the coverage rule. Per-sublayer replications sit in each panel's `sublayers/<rank>_<sublayer>/` folder when `WRITE_SUBLAYER_OUTPUTS` is on, and as `rho_` columns of `sublayer_comparison.csv` otherwise.
+The 198 members, and the 206 words where neither variable is set relative to the category. Frequency is on the Zipf scale of the corpus matched to each model, OpenWebText for GPT-2 and FineWeb for Qwen3. Each cell gives $\rho_W$, or $\rho$ where stated, with its permutation p in parentheses. The sublayer replications sit in each panel's `sublayers/<rank>_<sublayer>/` folder when `WRITE_SUBLAYER_OUTPUTS` is on, and as `rho_` columns of `sublayer_comparison.csv` otherwise.
 
-**Earlier definition.** Every coefficient of this section is Pearson's $r$ over all words, with scipy's p. The current code computes Spearman's $\rho$, over the 206 words when neither variable is set relative to the category and as the within-category $\rho_W$ otherwise, with a permutation p. On the nopad trees at AP 0.6, Qwen3 / GPT-2, it reads $-0.539$ / $-0.281$ for frequency against expert count, $-0.078$ (p 0.28) / 0.057 (p 0.43) for human typicality against expert count, 0.093 (p 0.20) / 0.059 (p 0.42) for frequency against human typicality, 0.432 / 0.306 and 0.511 / 0.356 for human typicality against Jaccard and overlap, 0.403 / 0.385 and $-0.119$ (p 0.097) / 0.134 (p 0.063) for frequency against Jaccard and overlap, and 0.333 / 0.289 for Jaccard against cosine typicality, every other p being 0.0001. The partial panels under the current definition are listed in *Category in the partial correlations*.
+| GPT-2, relationship | AP 0.5 | AP 0.6 | AP 0.7 | AP 0.8 | AP 0.9 |
+|---|---|---|---|---|---|
+| Frequency against expert count, $\rho$ over 206 words | -0.43 (0.0001) | -0.45 (0.0001) | -0.46 (0.0001) | -0.44 (0.0001) | -0.43 (0.0001) |
+| Human typicality against expert count | +0.03 (0.65) | +0.02 (0.78) | -0.04 (0.62) | -0.07 (0.36) | -0.02 (0.77) |
+| Frequency against human typicality | +0.06 (0.42) | +0.06 (0.42) | +0.06 (0.42) | +0.06 (0.42) | +0.05 (0.51) |
+| Human typicality against Jaccard | +0.23 (0.0015) | +0.23 (0.0014) | +0.24 (0.0008) | +0.22 (0.0026) | +0.24 (0.11) |
+| Human typicality against Jaccard, given frequency | +0.27 (0.0003) | +0.26 (0.0002) | +0.25 (0.0007) | +0.19 (0.0096) | +0.26 (0.095) |
+| Human typicality against overlap | +0.24 (0.0008) | +0.25 (0.0007) | +0.27 (0.0004) | +0.24 (0.001) | +0.24 (0.11) |
+| Frequency against Jaccard | +0.45 (0.0001) | +0.45 (0.0001) | +0.35 (0.0001) | +0.16 (0.024) | -0.06 (0.71) |
+| Frequency against Jaccard, given typicality | +0.37 (0.0001) | +0.38 (0.0001) | +0.27 (0.0007) | +0.11 (0.14) | -0.11 (0.5) |
+| Frequency against overlap | +0.18 (0.014) | +0.18 (0.012) | +0.16 (0.028) | +0.11 (0.14) | -0.06 (0.71) |
+| Jaccard against cosine typicality | +0.52 (0.0001) | +0.29 (0.0002) | +0.20 (0.0063) | +0.23 (0.0016) | +0.06 (0.71) |
 
-**Main correlations, AP=0.5.**
+| Qwen3, relationship | AP 0.5 | AP 0.6 | AP 0.7 | AP 0.8 | AP 0.9 |
+|---|---|---|---|---|---|
+| Frequency against expert count, $\rho$ over 206 words | -0.64 (0.0001) | -0.68 (0.0001) | -0.70 (0.0001) | -0.69 (0.0001) | -0.67 (0.0001) |
+| Human typicality against expert count | -0.09 (0.21) | -0.09 (0.21) | -0.12 (0.092) | -0.13 (0.074) | -0.13 (0.084) |
+| Frequency against human typicality | +0.09 (0.2) | +0.09 (0.2) | +0.09 (0.2) | +0.09 (0.2) | +0.09 (0.2) |
+| Human typicality against Jaccard | +0.41 (0.0001) | +0.43 (0.0001) | +0.46 (0.0001) | +0.46 (0.0001) | +0.26 (0.0007) |
+| Human typicality against Jaccard, given frequency | +0.45 (0.0001) | +0.49 (0.0001) | +0.50 (0.0001) | +0.48 (0.0001) | +0.24 (0.002) |
+| Human typicality against overlap | +0.43 (0.0001) | +0.48 (0.0001) | +0.54 (0.0001) | +0.47 (0.0001) | +0.26 (0.0006) |
+| Frequency against Jaccard | +0.42 (0.0001) | +0.45 (0.0001) | +0.38 (0.0001) | +0.28 (0.0005) | +0.05 (0.53) |
+| Frequency against Jaccard, given typicality | +0.39 (0.0001) | +0.40 (0.0001) | +0.32 (0.0001) | +0.21 (0.0038) | -0.01 (0.89) |
+| Frequency against overlap | -0.09 (0.22) | -0.12 (0.11) | -0.12 (0.086) | -0.09 (0.22) | +0.00 (0.97) |
+| Jaccard against cosine typicality | +0.37 (0.0001) | +0.23 (0.0016) | +0.13 (0.071) | +0.10 (0.16) | +0.11 (0.14) |
 
-| Relationship | GPT-2 r, p | Qwen3 r, p |
-|---|---|---|
-| Frequency vs. Expert Count | -0.245, p=4e-4 | -0.358, p=1e-7 |
-| Human Typicality vs. Expert Count | 0.015, p=0.84 (n.s.) | -0.001, p=0.98 (n.s.) |
-| Frequency vs. Human Typicality | -0.037, p=0.60 (n.s.) | 0.002, p=0.98 (n.s.) |
-| Human Typicality vs. Jaccard | 0.303, p=1e-5 | 0.480, p=8e-13 |
-| Human Typicality vs. Overlap | 0.264, p=2e-4 | 0.452, p=2e-11 |
-| Frequency vs. Jaccard | 0.262, p=2e-4 | 0.259, p=2e-4 |
+At AP 0.9 only the categories whose members still differ in their overlap with the label enter the Jaccard and overlap rows, 48 members in GPT-2 and 170 in Qwen3, so these cells rest on few non-zero values.
 
-Human-Typicality-vs-Jaccard is positive and significant in both models (r = 0.30 to 0.48), indicating that more typical concepts share more experts with their category label, and it holds under the overlap coefficient too (0.26 and 0.45). Frequency-vs-expert-count is negative and moderate (r = -0.25 to -0.36), so the words most frequent in the reference corpus recruit fewer experts. Typicality-vs-expert-count and frequency-vs-typicality are null.
+**More typical members share more experts with their category label.** The association is positive and significant in both models from AP 0.5 to 0.8, 0.41 to 0.46 in Qwen3 and 0.22 to 0.24 in GPT-2. Controlling for frequency raises it slightly at most thresholds, so frequency does not drive it. It does not come from expert-set size either. Typicality is unrelated to the expert count, the association holds under the overlap coefficient, and with the member's expert count partialled out it reads 0.49 (p 0.0001) in Qwen3 and 0.21 (p 0.0033) in GPT-2 at AP 0.6 (one-off, `temp_docs/chapter3_v3_values_2026-11-07/typicality_size_partial.py`). The sentences do account for a large part. With the text similarity of member and label partialled out it falls to 0.19 (p 0.011) in Qwen3 and to $-0.04$ (p 0.61) in GPT-2 at AP 0.6 (one-off, `typicality_text_control.py` in the same folder).
 
-**Frequency-vs-Jaccard is positive.** This panel was reported as null in the earlier sublayer-restricted runs. On whole-model expert sets it is positive and significant in GPT-2 at AP 0.5 to 0.7 (r = 0.262, 0.237, 0.157) and in Qwen3 at AP 0.5 to 0.8 (r = 0.259, 0.240, 0.200, 0.179). The effect is small, about 2 to 7 percent of variance, and it is independent of the typicality result, since frequency and typicality are themselves uncorrelated here (r = -0.04 and 0.00). The honest reading is that more frequent words share somewhat more experts with their category label, an effect the single-sublayer view did not have the resolution to detect.
+**Frequent words recruit fewer experts.** The correlation lies between $-0.64$ and $-0.70$ in Qwen3 and between $-0.43$ and $-0.46$ in GPT-2, stable over the thresholds.
 
-The section 2.5 partial correlations confirm it. Controlling for human typicality, frequency against Jaccard is 0.287 in GPT-2 and 0.294 in Qwen3 at AP 0.5, and adding category as indicator columns, an estimator **not generated by the current code**, raises it to 0.334 and 0.340. Both decline with the threshold like the raw panel, to 0.167 and 0.161 in GPT-2 at AP 0.7 and to 0.190 and 0.120 in Qwen3 at AP 0.8, the last no longer significant (p = 0.09).
+**Frequent words share more experts with their label by the Jaccard index**, 0.45 in both models at AP 0.6, fading at stricter thresholds. It is independent of typicality, which frequency does not predict, and the partial given typicality stays close to the raw value. In Qwen3 it is largely a matter of set size, since under the overlap coefficient it disappears ($-0.12$, p 0.11) and with the expert count partialled out it falls to 0.10 (p 0.18). In GPT-2 part of it remains, 0.18 (p 0.012) under the overlap coefficient and 0.32 (p 0.0001) given the expert count (one-off, `frequency_size_partial.py` in the same folder).
 
-**Concept expert count vs category alignment.** Using the raw expert-set sizes stored by section 2.1 alongside each Jaccard value:
+**Larger expert sets have a lower Jaccard index with their label.** The concept's own expert count against each measure, $\rho_W$ over the members (one-off, from `category_concept_similarity_metrics.csv`):
 
-| Relationship (concept's own expert set size vs alignment) | GPT-2 AP0.5 | GPT-2 AP0.6 | Qwen3 AP0.5 | Qwen3 AP0.6 |
-|---|---|---|---|---|
-| concept expert count vs Jaccard | -0.269, p=1.3e-4 | -0.322, p=3.7e-6 | -0.364, p=1.4e-7 | -0.396, p=8.1e-9 |
-| concept expert count vs Overlap coefficient | 0.167, p=0.02 | 0.073, p=0.30 (n.s.) | 0.098, p=0.17 (n.s.) | 0.035, p=0.63 (n.s.) |
+| Model | Expert count against | AP 0.5 | AP 0.6 | AP 0.7 | AP 0.8 |
+|---|---|---|---|---|---|
+| GPT-2 | Jaccard index | -0.22 (0.0022) | -0.24 (0.0008) | -0.18 (0.014) | +0.08 (0.27) |
+| GPT-2 | overlap coefficient | +0.19 (0.0076) | +0.17 (0.017) | +0.12 (0.086) | +0.17 (0.018) |
+| Qwen3 | Jaccard index | -0.47 (0.0001) | -0.50 (0.0001) | -0.43 (0.0001) | -0.27 (0.0001) |
+| Qwen3 | overlap coefficient | +0.21 (0.0032) | +0.22 (0.0032) | +0.18 (0.015) | +0.17 (0.02) |
 
-Concept expert count and Jaccard are negatively correlated in both models (r = -0.27 to -0.40, p < 1e-3), so a larger expert set is associated with lower Jaccard.
+The inverse relationship is a property of the Jaccard index rather than a semantic effect. The label holds the smaller set in 72 to 76% of the GPT-2 pairs and in 87 to 97% of the Qwen3 pairs. As the concept's set grows, the union in the denominator grows with it while the intersection stays capped by the label's set, so the index falls by dilution. The overlap coefficient, which divides by the smaller set, turns the relationship into a weak positive one.
 
-This inverse relationship is a property of the Jaccard index rather than a semantic effect. Jaccard is $J = |A \cap B| / |A \cup B|$ with $A$ the concept's expert set and $B$ the category label's, and here the category label is the smaller and roughly fixed set (labels hold fewer experts than concepts). As the concept set $A$ grows, the union in the denominator grows with it while the intersection stays capped by the small label set $B$, so Jaccard falls by dilution. The overlap coefficient $|A \cap B| / \min(|A|, |B|)$, which normalizes the set-size disparity, shows at most a weak relationship with concept count (r = 0.035 to 0.167, significant only for GPT-2 at AP 0.5), confirming the effect is arithmetic. The diagnostic figure `count_vs_jaccard_overlap.png` (a one-off drawn on an earlier run, **not generated by the current code** and no longer on disk) showed the downward Jaccard trend in the left column flattening under the overlap coefficient in the right column, for both models.
-
-**Typicality-alignment link and the size effect.** The Human-Typicality-vs-Jaccard result is independent of the Jaccard size effect. The partial correlation controlling for frequency is essentially unchanged (see the table below), and the relationship holds under the overlap coefficient (Qwen3 typicality-vs-overlap r=0.452 against typicality-vs-Jaccard r=0.480 at AP=0.5). The typicality-alignment association is therefore size-independent.
-
-#### Across AP thresholds
-
-Frequency against expert count and against Jaccard, both models:
-
-| AP | GPT-2 Freq-ExpCount | Qwen3 Freq-ExpCount | GPT-2 Freq-Jaccard | Qwen3 Freq-Jaccard |
-|---|---|---|---|---|
-| 0.5 | -0.245 (4e-4) | -0.358 (1e-7) | 0.262 (2e-4) | 0.259 (2e-4) |
-| 0.6 | -0.288 (3e-5) | -0.376 (3e-8) | 0.237 (8e-4) | 0.240 (7e-4) |
-| 0.7 | -0.321 (3e-6) | -0.380 (2e-8) | 0.157 (3e-2) | 0.200 (5e-3) |
-| 0.8 | -0.321 (7e-6) | -0.376 (3e-8) | gated, 35% coverage | 0.179 (1e-2) |
-| 0.9 | gated, 56% coverage | -0.222 (2e-3) | no pair | gated, 60% coverage |
-
-Frequency-vs-expert-count is negative in both models at every reported threshold, strongest near AP 0.7 at -0.32 and -0.38 and weakening at AP 0.9 where only the highest-count words survive. Frequency-vs-Jaccard, discussed above, is positive and significant across the mid range in both models. Frequency-vs-typicality stays at -0.037 (GPT-2) and 0.002 (Qwen3) from AP 0.5 to 0.7, since neither variable depends on the expert data and the threshold only changes which concepts survive the join.
-
-The gated cells are the coverage rule working as intended: GPT-2 keeps a concept-to-label value for only 70 of 198 members at AP 0.8 (35%), Qwen3 for 118 at AP 0.9 (60%), and GPT-2's expert-count panels fall to 115 of 206 words at AP 0.9 (56%), all below the 75% floor, so those correlations are withheld rather than computed on a survivor-biased subset.
-
-The typicality-alignment panels, both models, with the partial controlling frequency and, in the third column of each model, frequency and category. The category columns enter category as indicator columns, an estimator **not generated by the current code**, which takes the within-category partial instead:
-
-| AP | GPT-2 Typ-Jaccard | GPT-2 partial (freq) | GPT-2 partial (freq + category) | GPT-2 Jaccard-CosineTyp | Qwen3 Typ-Jaccard | Qwen3 partial (freq) | Qwen3 partial (freq + category) | Qwen3 Jaccard-CosineTyp |
-|---|---|---|---|---|---|---|---|---|
-| 0.5 | 0.303 (1e-5) | 0.324 (3e-6) | 0.305 (1e-5) | 0.631 (2e-23) | 0.480 (8e-13) | 0.497 (1e-13) | 0.458 (1e-11) | 0.586 (1e-19) |
-| 0.6 | 0.257 (3e-4) | 0.273 (1e-4) | 0.299 (2e-5) | 0.545 (1e-16) | 0.402 (5e-9) | 0.413 (1e-9) | 0.415 (1e-9) | 0.627 (5e-23) |
-| 0.7 | 0.193 (6e-3) | 0.201 (4e-3) | 0.212 (3e-3) | 0.479 (9e-13) | 0.315 (6e-6) | 0.321 (4e-6) | 0.397 (7e-9) | 0.627 (5e-23) |
-| 0.8 | gated (35%) | gated (35%) | gated (35%) | gated (35%) | 0.346 (6e-7) | 0.351 (4e-7) | 0.395 (9e-9) | 0.381 (3e-8) |
-| 0.9 | no pair | no pair | no pair | no pair | gated (60%) | gated (60%) | gated (60%) | gated (60%) |
-
-Typicality-vs-Jaccard is significant across AP 0.5 to 0.8 in Qwen3 and AP 0.5 to 0.7 in GPT-2, the remaining cells being withheld by the coverage rule rather than non-significant. The partial correlation controlling for frequency slightly *exceeds* the raw value at every threshold in both models, so the modest positive frequency-alignment link is a mild suppressor here rather than the driver of the typicality effect. Adding category as a control moves the partial by at most 0.08, upward from AP 0.6 in both models, so the association does not come from differences between categories, which the within-category partial of the current code confirms (0.525 / 0.347 on the nopad trees at AP 0.6). Qwen3 shows the stronger and more stable effect.
-
-The Jaccard-vs-Cosine-Typicality panel is high in both models: GPT-2 falls from 0.631 to 0.479 across AP 0.5 to 0.7, while Qwen3 stays between 0.59 and 0.63 through AP 0.7 before dropping to 0.381 at AP 0.8. Model-derived centroid typicality therefore tracks category alignment across the usable threshold range, not only at the most lenient cut.
-
-**Overlap panels.** Human-Typicality-vs-Overlap tracks typicality-vs-Jaccard closely in both models (GPT-2 0.264 against 0.303 at AP 0.5, Qwen3 0.452 against 0.480), consistent with the typicality-alignment link being independent of Jaccard's size sensitivity.
+**Cosine typicality and the Jaccard index agree mainly at lenient thresholds.** $\rho_W$ falls from 0.52 to 0.20 in GPT-2 between AP 0.5 and 0.7 and from 0.37 to 0.13 in Qwen3, where it is no longer significant from AP 0.7. The two typicality scores of the model are therefore related but distinct. Vegetables in Qwen3 show the difference, their cosine typicality following the human scores (0.56 at AP 0.6) while their Jaccard index with the label runs against them ($-0.47$).
 
 ## Conclusions
 
-- Expert-set overlap predicts within-category human similarity (mean Spearman 0.53 in Qwen3 and 0.36 in GPT-2 at AP 0.5, $\rho_W$ 0.527 / 0.351 on the nopad trees at AP 0.6), but the TF-IDF similarity of the probing sentences alone does better (0.64), and with the text partialled out about 0.10 to 0.15 of the agreement remains (0.186 / 0.111), concentrated in professions and vehicles.
-- Human Typicality is positively associated with category alignment in both models (typicality-vs-Jaccard r = 0.30 GPT-2 and 0.48 Qwen3 at AP=0.5, within-category $\rho_W$ 0.432 / 0.306 on the nopad trees at AP 0.6), significant across the lenient-to-moderate thresholds, and this association is independent of frequency (the partial correlation slightly exceeds the raw value), of category (it holds within categories, 0.525 / 0.347 given frequency) and of Jaccard's set-size sensitivity (matched under the overlap coefficient).
-- Frequency has a moderate negative association with expert count (r = -0.22 to -0.38, strongest near AP 0.7, $\rho$ $-0.539$ / $-0.281$ on the nopad trees at AP 0.6) and, on whole-model expert sets, a modest *positive* association with category alignment (r = 0.16 to 0.26, within-category $\rho_W$ 0.403 / 0.385).
-- Concept expert count is negatively associated with Jaccard alignment (r = -0.27 to -0.40), but this is an arithmetic property of the Jaccard index for a fixed smaller comparison set and largely vanishes under the overlap coefficient, so it does not reflect a size-dependent tendency in category alignment.
-- The model-derived Cosine Typicality tracks Jaccard alignment across the usable threshold range in both models (GPT-2 0.63 to 0.48 over AP 0.5 to 0.7, Qwen3 0.59 to 0.63 through AP 0.7), rather than only at the most lenient cut, although less strongly within categories ($\rho_W$ 0.333 / 0.289 on the nopad trees at AP 0.6).
-- A concept and its own category label agree on depth only modestly (mean $z$ +0.17 to +0.58 on the block axis), while members of one category agree with each other more clearly (layer-profile ROC-AUC about 0.73 in Qwen3 and 0.60 in GPT-2).
-- The Jaccard index and layer-profile agreement are only weakly related over all word pairs (Spearman 0.31 to 0.40 at AP=0.5 falling to 0.09 to 0.17 at AP=0.9), so which neurons two words share and how they distribute those neurons over depth are largely independent descriptions. The layer-profile reading is therefore a genuine addition to the pairwise feature set rather than a restatement of the Jaccard index, and the two diverge most exactly where section 2.2 shows the Jaccard index losing its category signal.
+- Expert-set overlap predicts within-category human similarity ($\rho_W$ 0.54 in Qwen3 and 0.34 in GPT-2 at AP 0.6, 57 and 36 percent of the noise ceiling), but the TF-IDF similarity of the probing sentences alone does better (0.63). With the text partialled out 0.22 and 0.14 remain, strongest in professions.
+- Most of that agreement concerns particular pairs. The part carried by typical members is 16 to 28 percent of it from AP 0.5 to 0.8.
+- More typical members share more experts with their category label ($\rho_W$ 0.43 in Qwen3 and 0.23 in GPT-2 at AP 0.6), significantly from AP 0.5 to 0.8. Neither frequency nor expert-set size explains this, whereas the similarity of the sentences explains much of it, and all of it in GPT-2.
+- The mean Jaccard index is 5.4 to 9.5 times higher within categories than across them, and it separates same-category pairs from the others with an AUC of 0.96 and 0.90 at AP 0.6.
+- Frequency is negatively associated with the expert count ($\rho$ about $-0.68$ and $-0.45$) and positively with the Jaccard index with the label (0.45 in both models), the latter largely through set size in Qwen3.
+- The expert count of a concept is negatively associated with its Jaccard index with the label (about $-0.50$ and $-0.24$ at AP 0.6), an arithmetic property of the index for a smaller comparison set, and weakly positively with the overlap coefficient.
+- Cosine typicality recovers human typicality modestly ($\rho_W$ 0.41 and 0.22 at AP 0.6) and agrees with the Jaccard index mainly at lenient thresholds.
+- A concept and its category label agree on depth at most slightly more than chance (mean $z$ $+0.20$ to $+0.41$ in GPT-2, $-0.07$ to $+0.34$ in Qwen3), while members of one category agree with each other more clearly, though still weakly (layer-profile AUC 0.68 in Qwen3 and 0.58 in GPT-2 at AP 0.6).
+- The Jaccard index and layer-profile agreement are only weakly related over all word pairs ($\rho$ 0.29 to 0.35 up to AP 0.8), so which units two words share and how they distribute their units over depth are largely different descriptions. The Jaccard index is the stronger one for categories and for human similarity.

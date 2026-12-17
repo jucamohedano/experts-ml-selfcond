@@ -3,13 +3,13 @@ The Chapter 3 figures redrawn from the CSVs of the two reference trees, with the
 each tree and into one folder per model named as in the thesis source, and the Chapter 4 figures into the same
 folder: the tree comparison, the added-value figure and every cell of Studies A and B under one profile metric per
 group, both on ranges the two models share, the depth-resolved overlap, the category decoding and its depth patterns,
-and for v3 the same-token table of the intact and context-only runs.
+and the same-token table of the intact and context-only runs.
 
 Used by hand after the reference trees are regenerated, it reads no expert data. The trees of Chapter 4 are rebuilt
 from the stored similarity matrices and must reproduce the stored cluster assignment.
 
 Usage, from scripts/:
-    python core/thesis_figures.py [--ap 0.6] [--chapter 3|4] [--dataset nopad|v3]
+    python core/thesis_figures.py [--ap 0.6] [--chapter 3|4] [--dataset v3]
 
 Explanations: documentation/README.md, Thesis figures.
 """
@@ -41,7 +41,7 @@ from utils.plotting import PRINT_WIDTH, build_category_color_map
 
 RESULTS = pathlib.Path(__file__).resolve().parents[2] / "results"
 TREES = {"Qwen3-1.7B-Base": "research_plots_qwen_base_richie_hsj", "GPT-2": "research_plots_gpt2_richie_hsj"}
-FIGURE_DIRS = {"nopad": "thesis_figures", "v3": "thesis_figures_v3"}
+FIGURE_DIRS = {"v3": "thesis_figures_v3"}
 DISTRIBUTION, SHAPE, SUBLAYERS = (f"1_expert_distribution/{name}" for name in (
     "1.1_layer_expert_distribution", "1.2_distribution_shape", "1.3_sublayer_informativeness"))
 PAIRWISE, HUMAN = "2_similarities/2.2_pairwise_similarities", "2_similarities/2.3_human_similarity_validation"
@@ -233,7 +233,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.strip().splitlines()[0])
     parser.add_argument("--ap", default="0.6")
     parser.add_argument("--chapter", type=int, choices=(3, 4))
-    parser.add_argument("--dataset", default="nopad", choices=FIGURE_DIRS)
+    parser.add_argument("--dataset", default="v3", choices=FIGURE_DIRS)
     args = parser.parse_args()
     trees = {model: RESULTS / f"{folder}_{args.dataset}" / f"AP_{args.ap}" for model, folder in TREES.items()}
     figures = RESULTS / FIGURE_DIRS[args.dataset]
@@ -244,8 +244,7 @@ def main() -> None:
         selected_metric_figures(ready, figures)
         depth_figures(ready, figures)
         decoding_figures(trees, figures)
-        if args.dataset == "v3":
-            token_control_table(trees, figures)
+        token_control_table(trees, figures)
     if args.chapter == 4:
         return
 

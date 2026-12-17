@@ -541,6 +541,10 @@ Every clustered space, `dendrogram_summary.csv`.
 | `profile_jaccard` | 0.706 vs 0.686 | 0.086 vs 0.046 | 0.508 vs 0.514 | +0.009 vs -0.003 |
 | `expert_set_jaccard` | 0.920 vs 0.917 | 0.772 vs 0.772 | 0.364 vs 0.346 | +0.047 vs +0.044 |
 
+## Correlations and permutation tests consolidated (all modules, October 2026)
+
+On 19 October 2026 every correlation of the pipeline moved to Spearman's coefficient and one two-sided permutation test, `spearman_test` in `utils/statistics.py` (README, *Correlations and permutation tests*, proposal in `temp_docs/correlation_methods_inventory.md`). It replaced the t-based p of `scipy.stats.spearmanr`, the Pearson side columns, the category indicators of the partial correlations, the simple and pooled means over categories, and the generators shared across tests. Three tests had been one-sided: module 4's Mantel test, its contrast of the middle third of depth, where a middle third significantly below the outer thirds read as p near 1, and the within-category edge share of module 5's link graphs. Study B replaced its partial F, which treated the rated pairs as independent observations, with a paired t over the held-out categories. The 95% bootstrap bands of the correlation panels were dropped on 20 October.
+
 ## Study B fitted within categories (module 5, November 2026)
 
 Until 10 November 2026 Study B fitted each cell by least squares on the raw feature values pooled over the training categories, and Study A's ridge baseline, the `regression_accuracy` column, did the same. Both are evaluated within categories, by the within-category Spearman $\rho_W$ and by accuracy on pairs inside one category, while a pooled fit also learns how the category means of a feature relate to the category means of the target. For the layer-profile agreement $S$ that relation runs against the within-category one, the Spearman over the eight category means of $S$ and of the ratings being $-0.26$ / $-0.67$ (Qwen3-1.7B-Base / GPT-2) on the nopad trees, so the pooled fit set the weight of $S$ partly from eight category means. Both now fit on within-category rank scores of the features and of the target (`within_category_predictions`, module 5's *Study B*), which removes every category mean, and `group_cv_r2` is read on the rank scores of the ratings.
@@ -591,3 +595,40 @@ On the v3 trees at AP 0.6, Qwen3-1.7B-Base / GPT-2:
 | Study B, $\{J, s\}$ | 0.727 / 0.710 | 0.683 / 0.668 |
 
 Module 4's embedding ceiling rises from 0.98 to 0.99, so its ratios move by less than 1%. The trees hold the old ceiling until modules 2, 4 and 5 rerun.
+
+## Documentation and code moved to the prompt v3 trees (all modules, December 2026)
+
+On 17 December 2026 the module pages, the README and the thesis figure script were moved to the prompt v3 trees, `research_plots_qwen_base_richie_hsj_v3` and `research_plots_gpt2_richie_hsj_v3`, and every conclusion was checked again against their values. Two faults of the earlier runs are the reason. Only 81% of the positive sentences of the earlier prompt named their concept, against 100% under prompt v3, and 45 sentence rows of the stored Qwen3-1.7B-Base responses, in 20 concepts, held faulty activations from silent GPU errors. The response folders of both models with masked pad positions on the earlier prompt (`*_responses_nopad`) were deleted, so the entries above that cite those trees, or the FINAL and 150-concept ones, keep their values as the record of each correction and cannot be recomputed. The configurations `qwen3_base_richie_hsj_nopad` and `gpt2_richie_hsj_nopad` were removed from the executor, `qwen3_base_richie_hsj_v3` became its default, and `core/thesis_figures.py` draws the v3 trees alone.
+
+At AP 0.6, earlier prompt / prompt v3, both with masked pad positions:
+
+| Measure | Qwen3-1.7B-Base | GPT-2 |
+|---|---|---|
+| Positive sentences naming their concept | 81% / 100% | same sentences |
+| Mean expert units per member | 3,621 / 5,241 | 395 / 659 |
+| Mean expert units per category name | 735 / 1,794 | 92 / 293 |
+| Category separation, ROC-AUC of the Jaccard index | 0.955 / 0.960 | 0.881 / 0.905 |
+| Overlap within over between categories | 9.5 / 7.5 | 9.2 / 6.5 |
+| Jaccard against human similarity, $\rho_W$ | 0.527 / 0.538 | 0.351 / 0.342 |
+| The same given the text similarity | 0.186 / 0.217 | 0.111 / 0.140 |
+| Jaccard against typicality, $\rho_W$ | 0.432 / 0.431 | 0.306 / 0.227 |
+| Frequency against expert count | -0.54 / -0.68 | -0.28 / -0.45 |
+| Mean depth of names minus members | +0.030 / -0.020 | +0.088 / +0.017 |
+
+The main results hold. These conclusions changed:
+
+- Module 1: category names do not sit deeper than their members in GPT-2, and they are more concentrated than their members only on the flat layer axis, partly through the size of their sets.
+- Module 2: the layer profile separates the categories better than the Jaccard index only in GPT-2 at AP 0.9, so depth is no longer described as the more robust carrier at strict thresholds. The ratio of overlap within to between categories grows with the threshold far less than before.
+- Module 3: the relation between a category's entropy and its divergence is significant only at strict thresholds.
+- Module 4: the middle third of depth agrees with the expert-set geometry significantly less than the outer thirds.
+- Module 5: no depth feature adds to the Jaccard index by itself in either study at AP 0.6. The profile agreement and its count-matched score together add 0.028 to the agreement with the human pair ratings in Qwen3-1.7B-Base, a gain that mostly corrects for expert-set size. The ranker is not consistently ahead of its regression baseline. The profile trees still follow depth rather than category. The main tables of Studies A and B were read at AP 0.5 on the earlier trees and are read at AP 0.6 now, the threshold of the thesis, so part of this change comes from the threshold. On the v3 trees the profile agreement adds a mean of 0.013 to the agreement with the human pair ratings in Qwen3-1.7B-Base at AP 0.5 (p 0.007), against 0.011 at AP 0.6 (p 0.22).
+
+## Layout history
+
+The five-module layout was reached in late September 2026 in three steps, each verified to change no number, and the explanations that only the removed code comments held survive in git history at commit 38336e6.
+
+1. The six original modules that describe the shape and properties of the data (old modules 1 to 5 and 7) were merged into a one-module and a two-module candidate beside the untouched originals. The merged files were generated from the originals' source through the AST, so only the section runners, the split of old module 4 and the entry points were written by hand. On identical inputs, GPT-2 and Qwen3 at AP 0.5 and 0.9, every CSV of both candidates was byte identical to the original layout's. Against the August trees `research_plots_gpt2_richie_hsj_sensefix` and `research_plots_qwen_richie_hsj_restructured` every layout differed in the same files, all from inputs rather than code: the metadata had split `squash` into two homonyms, the human-similarity loader had changed its rated pairs, and the Qwen3 responses had been regenerated on 26 September.
+2. The two-module layout was adopted, the originals and the one-module candidate removed, the shared code split by purpose into `modules/shared_*_measures.py`, `core/` and `utils/`, and the tests rebuilt on one template. On GPT-2 at AP 0.5 and 0.9, 1,670 of 1,670 CSVs were byte identical to the pre-restructure tree. Module 2's per-metric layer-profile outputs were then grouped under `layer_profile_measures/` and its typicality and frequency panels merged into one-row grouped figures, with 1,182 CSVs byte identical and 102 equal in value apart from added columns.
+3. The analyses were regrouped by question into sections 1.1 to 1.3 and 2.1 to 2.5, old modules 6, 8 and 9 renumbered 3, 4 and 5, and every figure moved to the house style. On GPT-2 at AP 0.5 the final run matched `research_plots_gpt2_richie_hsj_restructured_final` on all 1,081 CSVs.
+
+Results trees written before step 3 use the old folder names (`6_dual_category_jsd`, `8_embedding_rsa`, `9_typicality_prediction` and the old section folders of modules 1 and 2), and trees written before the squash key fix above lack the rated pairs of the two `squash` concepts.
