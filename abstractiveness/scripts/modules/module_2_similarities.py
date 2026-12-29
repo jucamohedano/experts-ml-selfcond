@@ -33,7 +33,9 @@ from core.expert_data_loading import expert_counts_with_metadata
 from core.correlation_reporting import (Panel, panel_rho_columns, run_regression_panel, run_regression_grid,
                                         regression_row, regression_grid_rows, MIN_ABSOLUTE_N)
 from core.human_similarity_ratings import load_human_similarity, human_noise_ceiling
-from modules.shared_text_measures import text_similarity_matrix
+from core.feature_norms import load_feature_norms
+from core.sentence_embeddings import load_embedding_similarity
+from modules.shared_text_measures import feature_overlap_matrix, text_similarity_matrix
 from utils.plotting import (_plot_bar_with_leaders, _plot_heatmap_with_leaders,
                             apply_rotated_leader_labels, build_category_color_map, fig_width_for,
                             plot_hexbin_with_trends, plot_sublayer_comparison_bars, set_title, set_suptitle,
@@ -684,6 +686,31 @@ def plot_category_mean_matrix(table: pd.DataFrame, out_dir, vmax: float = None) 
         plt.close(fig)
 
 
+def plot_profile_matrix(matrix: pd.DataFrame, category_of: dict, out_path, vmin: float) -> None:
+    """The profile similarity of every two concepts at print width, categories in alphabetical order, each opened by
+    its name."""
+    names = sorted(set(category_of.values()))
+    blocks = [[n] * (n in matrix.index) + sorted(c for c in matrix.index if category_of.get(c) == n) for n in names]
+    order = [concept for block in blocks for concept in block]
+    ends = np.cumsum([len(block) for block in blocks])
+    with print_style():
+        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["half"], 2.8))
+        image = ax.imshow(matrix.loc[order, order].to_numpy(dtype=float), cmap=SEQUENTIAL_CMAP, vmin=vmin, vmax=100,
+                          interpolation="nearest")
+        for border in ends[:-1] - 0.5:
+            ax.axvline(border, color="white", linewidth=0.6)
+            ax.axhline(border, color="white", linewidth=0.6)
+        centers, labels = ends - np.diff(ends, prepend=0) / 2 - 0.5, [n.capitalize() for n in names]
+        ax.set_xticks(centers, labels, rotation=45, ha="right", rotation_mode="anchor")
+        ax.set_yticks(centers, labels)
+        ax.tick_params(length=0)
+        ax.grid(False)
+        fig.colorbar(image, ax=ax, extend="min", fraction=0.046, pad=0.04, label="Profile similarity (%)")
+        fig.tight_layout()
+        fig.savefig(out_path, dpi=600)
+        plt.close(fig)
+
+
 def plot_category_heatmaps(concepts, jaccard_matrix: np.ndarray, concept_metadata: pd.DataFrame,
                            with_experts: set, out_dir) -> None:
     """One appendix heatmap per category, the category word first and then its members by descending human typicality."""
@@ -993,6 +1020,50 @@ def text_baseline_table(concepts, jaccard: np.ndarray, text: np.ndarray, with_ex
                          "partial_p_jaccard_human_given_text": [*partial["p_k"], partial["p"]]})
 
 
+def meaning_control_table(concepts, jaccard: np.ndarray, text: np.ndarray, controls: dict, with_experts: set | None,
+                          n_draws: int = PERMUTATIONS) -> pd.DataFrame:
+    """For each control (name and pair matrix), on the rated pairs it covers, Spearman of the control with the
+    ratings, the Jaccard index (also given the text) and the text, and of the Jaccard index with the ratings alone,
+    given the text, given the control and given both, per category and as the pair-weighted mean, each with its
+    permutation p."""
+    rated, first, second = _rated_pairs(concepts, with_experts)
+    frames = []
+    for name, matrix in controls.items():
+        values = {"jaccard": jaccard[first, second], "human": rated.mean_rating.to_numpy(), "text": text[first, second],
+                  name: matrix[first, second]}
+        covered = np.all([np.isfinite(column) for column in values.values()], axis=0)
+        values = {key: column[covered] for key, column in values.items()}
+        groups, pairs = rated.category.to_numpy()[covered], (first[covered], second[covered])
+        rows = [
+            (name, "human", []),
+            ("jaccard", name, []),
+            ("jaccard", name, ["text"]),
+            ("text", name, []),
+            ("text", "human", []),
+            ("jaccard", "human", []),
+            ("jaccard", "human", ["text"]),
+            ("jaccard", "human", [name]),
+            ("jaccard", "human", ["text", name]),
+        ]
+        for x, y, given in rows if covered.any() else []:
+            test = spearman_test(values[x], values[y], [values[key] for key in given], groups, pairs, n_draws=n_draws)
+            frames.append(
+                pd.DataFrame(
+                    {
+                        "control": name,
+                        "x": x,
+                        "y": y,
+                        "controls": " + ".join(given) or "none",
+                        "category": [*test["groups"], WEIGHTED_MEAN],
+                        "n_pairs": [*test["n_k"], test["n"]],
+                        "rho": [*test["rho_k"], test["rho"]],
+                        "p": [*test["p_k"], test["p"]],
+                    }
+                )
+            )
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
 def _category_axis(ax, table: pd.DataFrame) -> None:
     """Category labels of a per-category table, its weighted mean row included, slanted to fit a narrow figure."""
     ax.set_xticks(np.arange(len(table)))
@@ -1119,7 +1190,7 @@ def plot_human_similarity_decomposition(table: pd.DataFrame, out_path, ylim: tup
 
 
 def run_human_similarity_validation(scope, matrices: dict, out_dir, metric_dir, plot_dir,
-                                    probing_sentences_dir=None) -> dict:
+                                    probing_sentences_dir=None, word_of: dict | None = None) -> dict:
     """Every pairwise matrix and the probing-text baseline against the human pair ratings, then the profile metrics
     ranked on both criteria."""
     if matrices is None:
@@ -1147,6 +1218,18 @@ def run_human_similarity_validation(scope, matrices: dict, out_dir, metric_dir, 
         if not decomposition.empty:
             save_dataframe(decomposition, out_dir / "human_similarity_decomposition.csv")
             plot_human_similarity_decomposition(decomposition, out_dir / "human_similarity_decomposition.png")
+        concepts = list(matrices["concepts"])
+        controls = {"features": feature_overlap_matrix(load_feature_norms(word_of or {}), concepts),
+                    "embedding": load_embedding_similarity(concepts)}
+        meaning = meaning_control_table(
+            concepts,
+            matrices["jaccard"],
+            validated[TEXT_METRIC],
+            {name: matrix for name, matrix in controls.items() if matrix is not None},
+            with_experts,
+        )
+        if not meaning.empty:
+            save_dataframe(meaning, out_dir / "human_similarity_meaning_controls.csv")
     if metric_dir is not None:
         write_pairwise_metric_comparison(matrices["contrasts"], mean_rho, metric_dir)
     return scope_summary_row(
@@ -1602,7 +1685,9 @@ def execute_module_2_similarities(scope, concept_metadata: pd.DataFrame, module_
         scope, concept_metadata, merged_meta, out("2.1"), profile("hierarchy"), metrics)
     matrices, rows["2.2"] = run_pairwise_similarities(scope, concept_metadata, out("2.2"), profile("heatmaps"), metrics)
     rows["2.3"] = run_human_similarity_validation(scope, matrices, out("2.3"), profile("heatmaps"),
-                                                  profile("similarity_correlation"), probing_sentences_dir)
+                                                  profile("similarity_correlation"), probing_sentences_dir,
+                                                  dict(zip(concept_metadata["concept"], concept_metadata["word"]))
+                                                  if "word" in concept_metadata else None)
     rows["2.4"] = run_typicality(scope, concept_metadata, merged_meta, similarity_metrics_df, out("2.4"),
                                  frequency_corpus)
     rows["2.5"] = run_frequency_correlations(scope, concept_metadata, merged_meta, similarity_metrics_df, out("2.5"),

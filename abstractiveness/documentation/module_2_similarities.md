@@ -493,6 +493,49 @@ The dataset is named by the config field `probing_sentences_dir`, the same gener
 
 **Generated data structures.** `human_similarity_text_baseline.csv`, one row per category plus `WEIGHTED_MEAN`, the pair-weighted mean over categories, with `n_pairs`, `rho_text_human`, `rho_jaccard_human`, `rho_jaccard_text`, `partial_rho_jaccard_human_given_text` and its permutation p `partial_p_jaccard_human_given_text`. `human_similarity_text_baseline.png`, grouped bars per category and for the mean, the text against humans, the expert Jaccard against humans, and the same with the text partialled out. The validation table gains the `text_tfidf` rows, and `sublayer_comparison.csv` the columns `human_rho_text_tfidf` and `human_partial_rho_jaccard_given_text`. `check_module2_text_baseline` pins identical documents at cosine 1, documents without a shared term at 0, a missing file at NaN, the partial against the residual computation, and a text equal to the expert matrix leaving no partial.
 
+#### Shared features and sentence embeddings as further controls
+
+**Research question.** The text similarity counts shared words. Two other readings of a pair could explain its overlap of expert units. People may list the same properties for both concepts, and a trained sentence encoder may find their sentences alike in ways that shared words miss. Does the Jaccard index still agree with the human ratings once these are partialled out?
+
+**Two controls, one table.** `meaning_control_table` takes the rated pairs that a control covers and gives, on those pairs alone, the Spearman correlations among the control, the text similarity $s$, the Jaccard index and the ratings, and the partial correlation of the Jaccard index with the ratings given $s$, given the control and given both. Every row is computed per category and as the pair-weighted $\rho_W$, with its Mantel p.
+
+- **Shared features.** `feature_overlap_matrix` is the cosine between the features that people list for two concepts, weighted by mentions per 100 participants (dataset page, section 15). It covers 1,387 of the 2,418 pairs, unevenly: birds 300 of 435, sports 45 of 378. The plain correlations are therefore recomputed on the covered pairs, and a category below 50 pairs is not interpreted alone.
+- **Sentence embeddings.** `embedding_similarity_matrix` averages, for each concept, the embeddings that a small public encoder gives to its 400 positive sentences with the concept word cut out, and takes the cosine between concepts. The matrix is built once by `python -m core.sentence_embeddings <model folder>` and stored in `assets/`. Without that file the control is skipped.
+
+**How to read them.** A partial that stays clear of zero means that the control does not account for the agreement. A partial near zero means that the Jaccard index adds nothing the control does not already hold. For the encoder this does not show that the sentences alone explain the overlap, because the encoder brings what it learned from its own training text.
+
+**Results for the features** (v3 trees at AP 0.6, 1,387 pairs, Qwen3-1.7B-Base / GPT-2).
+
+| Correlation, $\rho_W$ | Intact sentences | Masked sentences (GPT-2 on 1,128 pairs) |
+|---|---|---|
+| Features with the ratings | 0.449 / 0.449 | 0.449 / 0.444 |
+| Jaccard index with the features | 0.353 / 0.235 | 0.346 / 0.254 |
+| Jaccard index with the features, given $s$ | 0.113 (p 0.015) / 0.097 (p 0.053) | 0.084 (p 0.10) / 0.075 (p 0.18) |
+| Jaccard index with the ratings | 0.550 / 0.316 | 0.478 / 0.360 |
+| given the features | 0.468 / 0.251 | 0.372 / 0.283 |
+| given $s$ | 0.220 / 0.113 | 0.013 (p 0.74) / 0.060 (p 0.14) |
+| given both | 0.201 (p 0.0001) / 0.095 (p 0.014) | -0.012 (p 0.76) / 0.046 (p 0.26) |
+
+Concepts that share listed features share more expert units, but the features explain little of the agreement with the ratings, and the text explains most of it. On the intact sentences a small part survives both controls in both models. On the masked sentences nothing survives the text.
+
+**Results for the sentence embeddings** (v3 trees at AP 0.6, all 2,418 pairs, Qwen3-1.7B-Base / GPT-2, encoder `all-MiniLM-L6-v2`, revision 1110a243).
+
+| Correlation, $\rho_W$ | Intact sentences | Masked sentences (GPT-2 on 2,030 pairs) |
+|---|---|---|
+| Embeddings with the ratings | 0.536 / 0.536 | 0.536 / 0.533 |
+| Text similarity $s$ with the ratings | 0.627 / 0.627 | 0.622 / 0.621 |
+| Embeddings with $s$ | 0.871 / 0.871 | 0.871 / 0.874 |
+| Jaccard index with the embeddings | 0.607 / 0.399 | 0.775 / 0.543 |
+| Jaccard index with the embeddings, given $s$ | 0.072 (p 0.033) / 0.084 (p 0.022) | 0.355 / 0.178 |
+| Jaccard index with the ratings | 0.538 / 0.342 | 0.481 / 0.385 |
+| given the embeddings | 0.322 / 0.180 | 0.116 (p 0.0005) / 0.117 (p 0.0004) |
+| given $s$ | 0.217 / 0.140 | 0.020 (p 0.51) / 0.061 (p 0.06) |
+| given both | 0.218 / 0.143 | 0.031 (p 0.32) / 0.063 (p 0.05) |
+
+Values without a p have p 0.0001. The embeddings take away nothing beyond the shared words, so the part of the agreement that survives $s$ on the intact sentences also survives both. On the masked sentences nothing clear survives both. The encoder is not a stricter control than $s$ here, since it agrees less with the ratings.
+
+**Generated data structures.** `human_similarity_meaning_controls.csv`, with `control` (the pair set), `x`, `y`, `controls` (what is partialled out), `category`, `n_pairs`, `rho` and `p`. `check_feature_norms` and `check_module2_embedding_control` cover the coverage, the weights, both similarities by hand, the partials, and a common cause that takes a clear correlation to about zero.
+
 #### Member and pair-specific parts of the agreement
 
 **Research question.** Human typicality (section 2.4) is each member's mean rating with the other members of its category, so it is built from the same ratings this section validates against. How much of the agreement between expert sets and human ratings is carried by typicality, a property of single members, and how much by the similarity of particular pairs, which typicality cannot see?
