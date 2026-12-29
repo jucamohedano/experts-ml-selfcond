@@ -25,6 +25,10 @@ rather than a proxy: the target is a number humans produced for that pair, and t
 is constant within every pair, so category identity alone scores at chance and the shortcut
 that haunts a per-concept target is closed by construction.
 
+Both studies also refit four cells inside every category and test them on its unseen pairs,
+words or members, the whole model only, since a feature may help everywhere with weights that
+differ between categories.
+
 One feature grid serves both. J is the set feature, S the profile agreement of a registered
 metric, z its count-matched null score, and GRID_CELLS names the six subsets of those roles
 worth fitting. The grid is GENERATED per metric rather than written out, so registering a
@@ -67,6 +71,8 @@ import time
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import networkx as nx
+from matplotlib.collections import LineCollection
 from matplotlib.colors import ListedColormap, to_rgb
 from matplotlib.lines import Line2D
 from scipy import sparse, stats
@@ -79,7 +85,7 @@ from sklearn.metrics import (adjusted_rand_score, balanced_accuracy_score, norma
                              silhouette_score)
 from sklearn.linear_model import LinearRegression, LogisticRegression, RidgeCV
 from sklearn.metrics import r2_score
-from sklearn.model_selection import GroupKFold, StratifiedKFold
+from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import SplineTransformer, StandardScaler
 
@@ -96,13 +102,26 @@ from modules.shared_layer_profile_measures import (pair_layer_profile_vectors,
                                                    layer_profile_metric_matrices,
                                                    profile_metric_label, PROFILE_METRIC_GROUPS,
                                                    REPRESENTATIVE_PROFILE_METRICS)
-from core.human_similarity_ratings import human_pair_lookup, human_noise_ceiling
+from core.human_similarity_ratings import (CATEGORY_FILES, human_half_ratings, human_noise_ceiling, human_pair_lookup,
+                                           mean_typicality_ceiling)
 from core.concept_tokens import load_concept_tokens
 from core.expert_data_loading import LAYER_ARCHITECTURES, SUBLAYER_NAMES
 from modules.module_2_similarities import FREQUENCY_CORPORA
 from modules.shared_text_measures import text_similarity_frame
-from utils.statistics import (PERMUTATIONS, corrected_resampled_t, holm, mean_difference_interval, permutation_p,
-                              rank_scores, reassignments, spearman_test, upper_permutation_p)
+from utils.statistics import (
+    PERMUTATIONS,
+    correlation,
+    corrected_resampled_t,
+    holm,
+    mean_difference_interval,
+    permutation_p,
+    rank_scores,
+    reassignments,
+    spearman_brown,
+    spearman_test,
+    upper_permutation_p,
+    weighted_spearman,
+)
 from utils.plotting import (COMPARISON_STYLE, COMPARISON_COLORS, comparison_legend,
                             build_category_color_map, annotate_barh_values, style_comparison_axis,
                             comparison_panel_height, set_title, set_suptitle, SERIES_COLORS, DETAIL_COLOR,
@@ -1564,6 +1583,533 @@ def run_pair_similarity(design: pd.DataFrame, expert_allocation_df: pd.DataFrame
     return results_df, per_category, pd.concat(fold_weights, ignore_index=True), table
 
 
+# --- within-category fits, both studies --------------------------------------------------
+# Holding out whole categories asks for one rule that fits every category. Here every category has its own weights,
+# tested on its unseen pairs, words or members.
+WITHIN_FIT_CELLS = {"jaccard": ("J",), "jaccard_bands": ("J", "B"), "jaccard_text": ("J", "s"),
+                    "jaccard_text_bands": ("J", "s", "B")}
+WITHIN_FIT_BASES = {"jaccard_bands": "jaccard", "jaccard_text_bands": "jaccard_text"}
+
+# A training or test fold with fewer pairs than this gives no score.
+MIN_FOLD_PAIRS = 10
+
+
+def _finite_mean(values: list) -> float:
+    """Mean of the finite values, NaN without one."""
+    values = np.asarray(values, dtype=float)
+    return float(values[np.isfinite(values)].mean()) if np.isfinite(values).any() else np.nan
+
+
+def _category_rows(groups: np.ndarray) -> dict:
+    """Row indices of every category."""
+    return {category: np.flatnonzero(groups == category) for category in np.unique(groups)}
+
+
+def _rank_columns(features: np.ndarray) -> np.ndarray:
+    """Every feature column as rank scores."""
+    return np.column_stack([rank_scores(column) for column in features.T])
+
+
+def _fold_rho(features: np.ndarray, scores: np.ndarray, target: np.ndarray, train: np.ndarray,
+              test: np.ndarray) -> float:
+    """Spearman's rho of the test targets and the predictions of _model fitted on the training scores."""
+    if min(len(train), len(test)) < MIN_FOLD_PAIRS:
+        return np.nan
+    return correlation(_model().fit(features[train], scores).predict(features[test]), target[test])
+
+
+def within_pair_fold_rho(features: np.ndarray, target: np.ndarray, groups: np.ndarray, n_folds: int = 5,
+                         seeds=range(10)) -> pd.Series:
+    """Per category, the mean rho on its held-out pairs, which may share a word with the training pairs."""
+    rho = {}
+    for category, rows in _category_rows(groups).items():
+        ranked, scores = _rank_columns(features[rows]), rank_scores(target[rows])
+        folds = [fold for seed in seeds for fold in KFold(n_folds, shuffle=True, random_state=seed).split(rows)
+                 ] if len(rows) >= n_folds else []
+        rho[category] = _finite_mean([_fold_rho(ranked, scores[train], target[rows], train, test)
+                                      for train, test in folds])
+    return pd.Series(rho)
+
+
+def word_fold_pairs(word_a: np.ndarray, word_b: np.ndarray, n_folds: int, seed: int) -> list:
+    """(train, test) pair indices of a split of the words, a pair counting only when both its words fall on one side."""
+    words = np.unique(np.concatenate([word_a, word_b]))
+    if len(words) < n_folds:
+        return []
+    return [tuple(np.flatnonzero(np.isin(word_a, words[side]) & np.isin(word_b, words[side])) for side in split)
+            for split in KFold(n_folds, shuffle=True, random_state=seed).split(words)]
+
+
+def within_word_fold_rho(features: np.ndarray, target: np.ndarray, groups: np.ndarray, word_a: np.ndarray,
+                         word_b: np.ndarray, n_folds: int = 3, seeds=range(20)) -> pd.Series:
+    """Per category, the mean rho on the pairs of held-out words, none of which the model saw in training."""
+    rho = {}
+    for category, rows in _category_rows(groups).items():
+        ranked, rated = _rank_columns(features[rows]), target[rows]
+        rho[category] = _finite_mean([_fold_rho(ranked, rank_scores(rated[train]), rated, train, test)
+                                      for seed in seeds
+                                      for train, test in word_fold_pairs(word_a[rows], word_b[rows], n_folds, seed)])
+    return pd.Series(rho)
+
+
+def _ordered_member_pairs(typicality: np.ndarray, members: np.ndarray) -> np.ndarray:
+    """Every pair of the members whose typicality differs, as rows of two indices."""
+    first, second = (members[side] for side in np.triu_indices(len(members), 1))
+    return np.column_stack([first, second])[typicality[first] != typicality[second]]
+
+
+def within_member_fold_accuracy(features: np.ndarray, typicality: np.ndarray, groups: np.ndarray, n_folds: int = 5,
+                                seeds=range(10)) -> pd.DataFrame:
+    """Per category, the accuracy of the ranker on the pairs of held-out members, and the number of tested pairs."""
+    rows_out = {}
+    for category, rows in _category_rows(groups).items():
+        ranked, rated, hits = _rank_columns(features[rows]), typicality[rows], []
+        for seed in seeds if len(rows) >= n_folds and np.ptp(ranked, axis=0).any() else ():
+            for train, test in KFold(n_folds, shuffle=True, random_state=seed).split(rows):
+                fit, held = _ordered_member_pairs(rated, train), _ordered_member_pairs(rated, test)
+                if len(fit) < MIN_FOLD_PAIRS or not len(held):
+                    continue
+                difference, label = ranked[fit[:, 0]] - ranked[fit[:, 1]], rated[fit[:, 0]] > rated[fit[:, 1]]
+                ranker = _ranker().fit(np.vstack([difference, -difference]), np.concatenate([label, ~label]))
+                hits.append(ranker.predict(ranked[held[:, 0]] - ranked[held[:, 1]])
+                            == (rated[held[:, 0]] > rated[held[:, 1]]))
+        rows_out[category] = {"accuracy": float(np.concatenate(hits).mean()) if hits else np.nan,
+                              "n_pairs": int(sum(map(len, hits)))}
+    return pd.DataFrame.from_dict(rows_out, orient="index")
+
+
+def within_fit_summary(scores: pd.DataFrame, sizes: pd.Series) -> pd.DataFrame:
+    """Per cell, the size-weighted mean of its per-category scores and its gain over its base cell across categories."""
+    rows = []
+    for model in scores.columns:
+        finite = scores[model].dropna()
+        row = {
+            "model": model,
+            "score": float(np.average(finite, weights=sizes[finite.index])) if len(finite) else np.nan,
+        }
+        base = WITHIN_FIT_BASES.get(model)
+        if base in scores.columns:
+            gain = (scores[model] - scores[base]).dropna()
+            mean, low, high = mean_difference_interval(gain)
+            row |= {"compared_with": base, "delta_mean": mean, "delta_ci_low": low, "delta_ci_high": high,
+                    "categories_improved": int((gain > 0).sum()), "categories_tested": len(gain),
+                    "paired_t_p": float(stats.ttest_1samp(gain, 0).pvalue) if len(gain) >= 3 else np.nan}
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def _within_fit_cells(with_text: bool) -> dict:
+    """The within-category cells, those reading the text only with_text."""
+    return {model: roles for model, roles in WITHIN_FIT_CELLS.items() if with_text or "s" not in roles}
+
+
+def _long_scores(scores: pd.DataFrame, sizes: pd.Series, name: str) -> pd.DataFrame:
+    """A category by cell table of scores as one row per cell and category, with the category's pair count."""
+    return (scores.rename_axis("category").reset_index().melt("category", var_name="model", value_name=name)
+            .assign(n_pairs=lambda frame: frame.category.map(sizes)))
+
+
+def run_pair_within_fits(table: pd.DataFrame, with_text: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Study B's cells fitted inside every category and tested on new pairs and on new words, summary and categories."""
+    target, groups = table["human_similarity"].to_numpy(dtype=float), table["category"].to_numpy()
+    words, sizes = [table[side].to_numpy() for side in ("word_a", "word_b")], table["category"].value_counts()
+    fits = {"pairs": lambda features: within_pair_fold_rho(features, target, groups),
+            "words": lambda features: within_word_fold_rho(features, target, groups, *words)}
+    columns = {
+        model: resolve_pair_features({"roles": roles}, {}) for model, roles in _within_fit_cells(with_text).items()
+    }
+    summaries, details = [], []
+    for split, fit in fits.items():
+        rho = pd.DataFrame({model: fit(table[names].to_numpy(dtype=float)) for model, names in columns.items()})
+        summaries.append(within_fit_summary(rho, sizes).assign(split=split))
+        details.append(_long_scores(rho, sizes, "rho").assign(split=split))
+    summary = pd.concat(summaries, ignore_index=True).rename(columns={"score": "mean_category_spearman"})
+    return (summary.assign(features=summary.model.map(lambda model: " + ".join(columns[model]))),
+            pd.concat(details, ignore_index=True))
+
+
+def run_ranking_within_fits(design: pd.DataFrame, with_text: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Study A's cells fitted inside every category and tested on new members, summary and categories per reference."""
+    typicality, groups = design[TARGET].to_numpy(dtype=float), design["category"].to_numpy()
+    summaries, details = [], []
+    for reference in REFERENCES:
+        columns = {model: resolve_features({"roles": roles}, reference, {})
+                   for model, roles in _within_fit_cells(with_text).items()}
+        tested = {model: within_member_fold_accuracy(design[names].to_numpy(dtype=float), typicality, groups)
+                  for model, names in columns.items()}
+        accuracy = pd.DataFrame({model: frame["accuracy"] for model, frame in tested.items()})
+        sizes = pd.DataFrame({model: frame["n_pairs"] for model, frame in tested.items()}).max(axis=1)
+        summary = within_fit_summary(accuracy, sizes).rename(columns={"score": "accuracy"})
+        summaries.append(summary.assign(features=summary.model.map(lambda model: " + ".join(columns[model])),
+                                        reference=reference))
+        details.append(_long_scores(accuracy, sizes, "accuracy").assign(reference=reference))
+    return pd.concat(summaries, ignore_index=True), pd.concat(details, ignore_index=True)
+
+
+# --- triplets and word-level bootstrap of the held-out predictions, Study B --------------
+def held_out_cell_predictions(table: pd.DataFrame, cells: dict, metric: str = SUMMARY_METRIC) -> dict:
+    """Leave-one-category-out predictions of the rated pairs for every cell, given as its roles, under one metric."""
+    target, groups, predictions = table["human_similarity"].to_numpy(dtype=float), table["category"].to_numpy(), {}
+    for model, roles in cells.items():
+        columns = resolve_pair_features({"roles": roles}, profile_columns(metric))
+        features = table[columns].to_numpy(dtype=float)
+        predictions[model] = within_category_predictions(features, target, groups, columns)[0]
+    return predictions
+
+
+# Two pairs of a triplet whose ratings differ by at least this many points are clearly ordered by the raters.
+CLEAR_TRIPLET_MARGIN = 1.0
+
+
+def _triplet_differences(words: np.ndarray, word_a: np.ndarray, word_b: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """value(a, b) - value(a, c) for every anchor a and every two other words b and c, NaN where a pair is missing."""
+    matrix = np.full((len(words), len(words)), np.nan)
+    rows, columns = np.searchsorted(words, word_a), np.searchsorted(words, word_b)
+    matrix[rows, columns] = matrix[columns, rows] = values
+    first, second = np.triu_indices(len(words), 1)
+    return (matrix[:, first] - matrix[:, second]).ravel()
+
+
+def _order_agreement(human: np.ndarray, predicted: np.ndarray, margin: float = 0.0) -> tuple[float, int]:
+    """Share of the triplets the raters order by more than a tie and at least margin that the prediction orders alike,
+    a tie of the prediction counting one half, and their number."""
+    keep = np.isfinite(human) & np.isfinite(predicted) & (human != 0) & (np.abs(human) >= margin)
+    alike = np.where(predicted[keep] == 0, 0.5, np.sign(predicted[keep]) == np.sign(human[keep]))
+    return (float(alike.mean()) if keep.any() else np.nan), int(keep.sum())
+
+
+def triplet_agreement(prediction: np.ndarray, pair_table: pd.DataFrame,
+                      clear_margin: float = CLEAR_TRIPLET_MARGIN) -> pd.DataFrame:
+    """Per category, how often the prediction picks the word the raters judge more similar to the anchor, over all
+    triplets and over the clearly ordered ones."""
+    rows_out = {}
+    for category, rows in _category_rows(pair_table["category"].to_numpy()).items():
+        sides = [pair_table[side].to_numpy(dtype=str)[rows] for side in ("word_a", "word_b")]
+        words = np.unique(np.concatenate(sides))
+        human, predicted = (_triplet_differences(words, *sides, np.asarray(values, dtype=float)[rows])
+                            for values in (pair_table["human_similarity"], prediction))
+        share, n = _order_agreement(human, predicted)
+        clear, n_clear = _order_agreement(human, predicted, clear_margin)
+        rows_out[category] = {"agreement": share, "triplets": n, "agreement_clear": clear, "clear_triplets": n_clear}
+    return pd.DataFrame.from_dict(rows_out, orient="index")
+
+
+def rater_split_triplets(splits: int = 20, seed: int = 0) -> pd.Series:
+    """Per category, how often one random half of the raters orders the triplets as the other half does, over splits."""
+    rng, shares = np.random.default_rng(seed), {}
+    for category in sorted(CATEGORY_FILES):
+        values = []
+        for _ in range(splits):
+            first, second = human_half_ratings(category, rng)
+            sides = [np.array(side) for side in zip(*first)]
+            words = np.unique(np.concatenate(sides))
+            predicted, human = (_triplet_differences(words, *sides, np.array(list(half.values())))
+                                for half in (first, second))
+            values.append(_order_agreement(human, predicted)[0])
+        shares[category] = float(np.mean(values))
+    return pd.Series(shares)
+
+
+def run_pair_triplets(table: pd.DataFrame, with_text: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Triplet agreement of the held-out cells, of every quarter and of the text, summary and categories."""
+    predictions = held_out_cell_predictions(table, _within_fit_cells(with_text))
+    predictions |= {f"band_{band}": table[column].to_numpy(dtype=float) for band, column in enumerate(BAND_COLUMNS, 1)}
+    if with_text:
+        predictions["text"] = table["text_similarity"].to_numpy(dtype=float)
+    detail = pd.concat([triplet_agreement(prediction, table).assign(model=model).rename_axis("category").reset_index()
+                        for model, prediction in predictions.items()], ignore_index=True)
+    scores, clear = (detail.pivot(index="category", columns="model", values=name)[list(predictions)]
+                     for name in ("agreement", "agreement_clear"))
+    sizes = detail.drop_duplicates("category").set_index("category")
+    summary = within_fit_summary(scores, sizes.triplets).rename(columns={"score": "agreement"})
+    summary["agreement_clear"] = within_fit_summary(clear, sizes.clear_triplets)["score"]
+    return summary.assign(triplets=int(sizes.triplets.sum()), clear_triplets=int(sizes.clear_triplets.sum())), detail
+
+
+WEIGHTED_MEAN_ROW = "weighted mean"
+BOOTSTRAP_DRAWS = 1000
+
+
+def _percentile_interval(draws: np.ndarray) -> tuple[float, float]:
+    """2.5th and 97.5th percentile of the finite draws, NaN without one."""
+    finite = draws[np.isfinite(draws)]
+    return tuple(np.percentile(finite, [2.5, 97.5])) if len(finite) else (np.nan, np.nan)
+
+
+def word_bootstrap_gain(pred_a: np.ndarray, pred_b: np.ndarray, y: np.ndarray, groups: np.ndarray, word_a: np.ndarray,
+                        word_b: np.ndarray, draws: int = BOOTSTRAP_DRAWS, seed: int = 0,
+                        resample_categories: bool = False) -> pd.DataFrame:
+    """Gain in Spearman's rho of pred_b over pred_a per category and in the pair-weighted mean, with its 95% interval
+    over the words drawn with replacement, and over the categories too with resample_categories. The predictions stay
+    fixed, and a draw that leaves a category constant is dropped there."""
+    rng, observed, drawn = np.random.default_rng(seed), {}, []
+    for category, rows in _category_rows(groups).items():
+        words, position = np.unique(np.concatenate([word_a[rows], word_b[rows]]), return_inverse=True)
+        counts = rng.multinomial(len(words), np.full(len(words), 1 / len(words)), size=draws)
+        weights = np.vstack([np.ones(len(rows)), counts[:, position[:len(rows)]] * counts[:, position[len(rows):]]])
+        rho_a, rho_b = (weighted_spearman(prediction[rows], y[rows], weights) for prediction in (pred_a, pred_b))
+        observed[category] = (rho_b - rho_a)[0]
+        drawn.append((rho_b - rho_a)[1:])
+    observed, drawn = pd.Series(observed), np.column_stack(drawn)
+    sizes = np.array([len(rows) for rows in _category_rows(groups).values()], dtype=float)
+
+    def weighted(gains, size):
+        finite = np.isfinite(gains)
+        total = (size * finite).sum(axis=-1)
+        return np.divide(np.where(finite, gains * size, 0).sum(axis=-1), total, out=np.full(np.shape(total), np.nan),
+                         where=total > 0)
+
+    chosen = rng.integers(0, len(sizes), size=drawn.shape) if resample_categories else np.arange(len(sizes))[None, :]
+    mean_draws = weighted(np.take_along_axis(drawn, np.broadcast_to(chosen, drawn.shape), axis=1), sizes[chosen])
+    table = pd.DataFrame(
+        {
+            category: (observed[category], *_percentile_interval(drawn[:, column]))
+            for column, category in enumerate(observed.index)
+        }
+        | {WEIGHTED_MEAN_ROW: (float(weighted(observed.to_numpy(), sizes)), *_percentile_interval(mean_draws))}
+    ).T
+    return table.set_axis(["observed", "low", "high"], axis=1)
+
+
+def run_pair_bootstrap(table: pd.DataFrame, with_text: bool = True) -> pd.DataFrame:
+    """Every gain over the Jaccard cell, and of the quarters beside the text, with its word-level interval per category
+    and its weighted mean under both resampling schemes."""
+    comparisons = {model: "jaccard" for model in ADDED_VALUE_CELLS} | WITHIN_FIT_BASES
+    cells = {model: roles for model, roles in (GRID_CELLS | WITHIN_FIT_CELLS).items()
+             if model in {*comparisons, *comparisons.values()} and (with_text or "s" not in roles)}
+    predictions = held_out_cell_predictions(table, cells)
+    target, *labels = (table[column].to_numpy() for column in ("human_similarity", "category", "word_a", "word_b"))
+    frames = []
+    for model, base in comparisons.items():
+        if model not in cells:
+            continue
+        fixed, drawn = (word_bootstrap_gain(predictions[base], predictions[model], target, *labels,
+                                            resample_categories=resample) for resample in (False, True))
+        for resampled, frame in (("words", fixed), ("words and categories", drawn.loc[[WEIGHTED_MEAN_ROW]])):
+            frames.append(frame.rename_axis("category").reset_index().assign(model=model, compared_with=base,
+                                                                             resampled=resampled))
+    return pd.concat(frames, ignore_index=True)
+
+
+# --- pooled agreement, and intact against masked sentences on identical pairs, Study B ------
+def pooled_agreement(x: np.ndarray, y: np.ndarray, groups: np.ndarray, centred: bool) -> float:
+    """Spearman's rho over all pairs together, with centred each category's mean rank removed from both variables."""
+    x, y = rank_scores(np.asarray(x, dtype=float)), rank_scores(np.asarray(y, dtype=float))
+    if centred:
+        x, y = (
+            values - pd.Series(values).groupby(np.asarray(groups)).transform("mean").to_numpy() for values in (x, y)
+        )
+    return correlation(x, y, ranks=False)
+
+
+def run_pooled_agreement(table: pd.DataFrame, with_text: bool = True) -> pd.DataFrame:
+    """Agreement of J, every J_b, S and s with the ratings within categories (rho_W), pooled, and pooled after removing
+    each category's mean rank."""
+    columns = {"jaccard": "jaccard_pct", **{f"band_{band}": column for band, column in enumerate(BAND_COLUMNS, 1)},
+               "profile": profile_columns(SUMMARY_METRIC)["S"], **({"text": "text_similarity"} if with_text else {})}
+    target, groups = table["human_similarity"].to_numpy(dtype=float), table["category"].to_numpy()
+    return pd.DataFrame(
+        [
+            {
+                "feature": name,
+                "within_categories": spearman_test(table[column], target, groups=groups, n_draws=0)["rho"],
+                "pooled": pooled_agreement(table[column], target, groups, centred=False),
+                "pooled_centred": pooled_agreement(table[column], target, groups, centred=True),
+                "n_pairs": len(table),
+            }
+            for name, column in columns.items()
+        ]
+    )
+
+
+MIN_COMMON_PAIRS = 10
+
+
+def pooled_cell_scores(table: pd.DataFrame, roles: tuple, metric: str = SUMMARY_METRIC) -> np.ndarray:
+    """A cell's score of every pair on one scale for all categories: its features ranked over all pairs, weighted with
+    the weights that the within-category model learned without the pair's category, scaled to an absolute sum of 1."""
+    columns = resolve_pair_features({"roles": roles}, profile_columns(metric))
+    features, groups = table[columns].to_numpy(dtype=float), table["category"].to_numpy()
+    weights = within_category_predictions(features, table["human_similarity"].to_numpy(dtype=float), groups, columns)[1]
+    weights = weights.pivot(index="held_out_category", columns="feature", values="weight").loc[groups, columns].to_numpy()
+    scored = np.column_stack([rank_scores(column) for column in features.T])
+    return (scored * weights).sum(axis=1) / np.abs(weights).sum(axis=1)
+
+
+def common_pair_cells(intact_table: pd.DataFrame, masked_table: pd.DataFrame, cells: dict = GRID_CELLS,
+                      metrics: tuple = REPRESENTATIVE_PROFILE_METRICS) -> pd.DataFrame:
+    """Agreement of every cell with the ratings on the pairs that are in both tables, without the categories that keep
+    fewer than ten of them: rho_W on the intact and on the masked sentences, and on the intact ones also pooled and
+    pooled after removing each category's mean rank."""
+    keys = ["category", "word_a", "word_b"]
+    common = intact_table[keys].merge(masked_table[keys])
+    common = common[common.groupby("category")["word_a"].transform("size") >= MIN_COMMON_PAIRS]
+    tables = {name: common.merge(source, on=keys, how="left")
+              for name, source in (("intact", intact_table), ("masked", masked_table))}
+    target, groups = tables["intact"]["human_similarity"], tables["intact"]["category"]
+    rows = []
+    for metric in ("none", *metrics):
+        chosen = {model: roles for model, roles in cells.items() if bool(METRIC_ROLES & set(roles)) == (metric != "none")}
+        used = SUMMARY_METRIC if metric == "none" else metric
+        for condition, table in tables.items():
+            for model, prediction in held_out_cell_predictions(table, chosen, used).items():
+                rows.append((condition, model, metric, spearman_test(prediction, table["human_similarity"],
+                                                                     groups=table["category"], n_draws=0)["rho"]))
+        for model, roles in chosen.items():
+            score = pooled_cell_scores(tables["intact"], roles, used)
+            rows += [(condition, model, metric, pooled_agreement(score, target, groups, centred=centred))
+                     for condition, centred in (("pooled", False), ("pooled_centred", True))]
+    return pd.DataFrame(rows, columns=["condition", "model", "metric", "value"]).assign(
+        n_pairs=len(common), n_categories=common["category"].nunique())
+
+
+# --- reliability of the profile similarity and agreement per category, Study B -------------
+PROFILE_RELIABILITY_SPLITS = 50
+
+
+def count_profile_similarity(counts_a: np.ndarray, counts_b: np.ndarray) -> np.ndarray:
+    """S of every row of two count tables, 100 times one minus their Jensen-Shannon divergence in bits."""
+    a, b = (
+        counts / counts.sum(axis=-1, keepdims=True)
+        for counts in (np.asarray(counts_a, float), np.asarray(counts_b, float))
+    )
+    middle = (a + b) / 2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        divergence = sum(np.where(p > 0, p * np.log2(p / middle), 0).sum(axis=-1) for p in (a, b)) / 2
+    return 100 * (1 - divergence)
+
+
+def profile_split_half_reliability(block_counts: pd.DataFrame, pair_table: pd.DataFrame,
+                                   splits: int = PROFILE_RELIABILITY_SPLITS, seed: int = 0,
+                                   units: int | None = None) -> pd.DataFrame:
+    """Per category, how alike the pairs are ordered by S in two random halves of every word's expert units
+    (Spearman-Brown corrected), with the mean S of the two halves of one word and of halves of two words. With units,
+    larger sets are first cut at random to that size, in every split anew."""
+    rng, counts = np.random.default_rng(seed), block_counts.to_numpy(dtype=int)
+    rows_of = {word: row for row, word in enumerate(block_counts.index)}
+    first, second = (pair_table[side].map(rows_of).to_numpy() for side in ("word_a", "word_b"))
+    categories = _category_rows(pair_table["category"].to_numpy())
+    collected = {category: [] for category in categories}
+    for _ in range(splits):
+        drawn = counts if units is None else np.array([rng.multivariate_hypergeometric(row, min(units, row.sum()))
+                                                       for row in counts])
+        half = np.array([rng.multivariate_hypergeometric(row, row.sum() // 2) for row in drawn])
+        within = count_profile_similarity(half, drawn - half)
+        between = [count_profile_similarity(part[first], part[second]) for part in (half, drawn - half)]
+        for category, rows in categories.items():
+            members = np.unique(np.concatenate([first[rows], second[rows]]))
+            rho = correlation(between[0][rows], between[1][rows])
+            collected[category].append(
+                (within[members].mean(), np.mean([s[rows] for s in between]), spearman_brown(rho))
+            )
+    table = pd.DataFrame({category: np.nanmean(values, axis=0) for category, values in collected.items()},
+                         index=["same_word", "different_words", "reliability"]).T
+    return table.assign(n_pairs=[len(rows) for rows in categories.values()])
+
+
+def run_profile_reliability(expert_df: pd.DataFrame, pair_table: pd.DataFrame) -> pd.DataFrame:
+    """The reliability of S with every expert set whole and cut to the lower quartile of the set sizes."""
+    words = sorted({*pair_table["word_a"], *pair_table["word_b"]})
+    counts = pd.DataFrame(decoding_counts(expert_df, words)[0][WHOLE_MODEL].astype(int), index=words)
+    quartile = int(np.percentile(counts.sum(axis=1), 25))
+    frames = []
+    for name, units in (("all units", None), ("equal size", quartile)):
+        table = profile_split_half_reliability(counts, pair_table, units=units)
+        table.loc[WEIGHTED_MEAN_ROW] = [
+            *np.average(table.iloc[:, :3], axis=0, weights=table.n_pairs),
+            table.n_pairs.sum(),
+        ]
+        frames.append(table.rename_axis("category").reset_index().assign(expert_sets=name, units=units))
+    return pd.concat(frames, ignore_index=True)
+
+
+# Series of the per-category figure, with the vertical offset of its marker inside a category's row.
+AGREEMENT_SERIES = {
+    "jaccard": {"label": "{J}", "color": "primary", "marker": "D", "area": 0.8, "filled": True, "offset": -0.27},
+    "jaccard_bands": {
+        "label": "{J, $J_1$..$J_4$}",
+        "color": "primary",
+        "marker": "^",
+        "area": 1.6,
+        "filled": True,
+        "offset": -0.09,
+    },
+    "profile": {"label": "{S}", "color": "secondary", "marker": "o", "area": 1, "filled": True, "offset": 0.09},
+    "profile_given_jaccard": {
+        "label": "$S$ given $J$",
+        "color": "secondary",
+        "marker": "o",
+        "area": 1,
+        "filled": False,
+        "offset": 0.27,
+    },
+}
+
+
+def per_category_agreement(pair_per_category: pd.DataFrame, pair_table: pd.DataFrame,
+                           metric: str = SUMMARY_METRIC) -> pd.DataFrame:
+    """rho_k with the ratings of the held-out {J}, {J, J_1..J_4} and {S} and of S with J partialled out, every category
+    and the pair-weighted mean, with the noise ceiling."""
+    pick = lambda model, name: (
+        pair_per_category[(pair_per_category.model == model) & (pair_per_category.metric == name)].set_index("category")
+    )
+    base = pick("jaccard", "none").sort_index()
+    table = pd.DataFrame({"jaccard": base.rho, "jaccard_bands": pick("jaccard_bands", "none").rho,
+                          "profile": pick("profile", metric).rho})
+    given = spearman_test(pair_table[profile_columns(metric)["S"]], pair_table["human_similarity"],
+                          controls=(pair_table["jaccard_pct"],), groups=pair_table["category"], n_draws=0)
+    table["profile_given_jaccard"] = pd.Series(dict(zip(given["groups"], given["rho_k"])))
+    table = table.assign(noise_ceiling=base.noise_ceiling, n_pairs=base.n_pairs)
+    table.loc[WEIGHTED_MEAN_ROW] = [*np.average(table.iloc[:, :-1], axis=0, weights=table.n_pairs), table.n_pairs.sum()]
+    return table.astype({"n_pairs": int})
+
+
+def plot_per_category_agreement(
+    table: pd.DataFrame, path, print_width: float = None, xlim: tuple = (-0.4, 1.0)
+) -> None:
+    """One row per category, alphabetical from the top, one marker per series, the weighted mean below a rule."""
+    printing = print_width is not None
+    body = table.drop(WEIGHTED_MEAN_ROW)
+    rows = pd.concat([body.sort_index(), table.loc[[WEIGHTED_MEAN_ROW]]])
+    heights = np.append(np.arange(len(body)), len(body) + 0.4)
+    size = 16 if printing else 42
+    with print_style(printing):
+        fig, axis = plt.subplots(figsize=(print_width, 2.6) if printing else (6.5, 5.2))
+        axis.axvline(0, color=DETAIL_COLOR, linewidth=0.8, zorder=1)
+        axis.axhline(len(body) - 0.3, color=DETAIL_COLOR, linewidth=0.5, zorder=1)
+        axis.scatter(rows.noise_ceiling, heights, marker="|", s=4 * size, color=DETAIL_COLOR, linewidth=1.0, zorder=2,
+                     label="noise_ceiling")
+        handles = []
+        for name, style in AGREEMENT_SERIES.items():
+            color, filled = SERIES_COLORS[style["color"]], style["filled"]
+            look = {"color": color if filled else "white", "edgecolor": "white" if filled else color,
+                    "linewidth": 0.4 if filled else 0.9}
+            axis.scatter(
+                rows[name],
+                heights + style["offset"],
+                s=size * style["area"],
+                marker=style["marker"],
+                zorder=3,
+                label=name,
+                **look,
+            )
+            handles.append(Line2D([], [], ls="", marker=style["marker"], markersize=np.sqrt(size * style["area"]),
+                                  markerfacecolor=look["color"], markeredgecolor=look["edgecolor"],
+                                  markeredgewidth=look["linewidth"], label=style["label"]))
+        handles.append(Line2D([], [], ls="", marker="|", markersize=7, color=DETAIL_COLOR, label="Noise ceiling"))
+        axis.set_yticks(heights, [*body.sort_index().index, "Weighted mean"])
+        axis.set_ylim(heights[-1] + 0.6, -0.6)
+        axis.set_xlim(*xlim)
+        axis.set_xlabel(r"Agreement with the ratings, $\rho_k$")
+        axis.tick_params(axis="y", length=0)
+        if not printing:
+            axis.set_title("Agreement with the similarity ratings per category")
+        fig.tight_layout()
+        legend_below([axis], handles, [handle.get_label() for handle in handles], ncol=3)
+        fig.savefig(path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+
+
 # --- added value over the Jaccard index, both studies ------------------------------------
 
 ADDED_VALUE_CELLS = ("jaccard_profile", "jaccard_profile_z", "jaccard_bands", "jaccard_text")
@@ -1660,9 +2206,11 @@ def plot_added_value(summary: pd.DataFrame, deltas: pd.DataFrame, path, print_wi
 GRID_NOTATION = {"jaccard": "{J}", "profile": "{S}", "profile_z": "{z}", "jaccard_profile": "{J, S}",
                  "jaccard_profile_z": "{J, z}", "jaccard_profile_both": "{J, S, z}",
                  "jaccard_bands": "{J, $J_1$..$J_4$}", "text": "{s}", "jaccard_text": "{J, s}"}
-SELECTED_METRIC_PANELS = [("A", "label_word", "Typicality, category name", "Ranking accuracy"),
-                          ("A", "member_centroid", "Typicality, other members", "Ranking accuracy"),
-                          ("B", "pairs", "Pair similarity", r"Agreement with the ratings, $\rho_W$")]
+SELECTED_METRIC_PANELS = {"A": ("Typicality", "Ranking accuracy"),
+                          "B": ("Pair similarity", r"Agreement with the ratings, $\rho_W$")}
+TYPICALITY_CONDITIONS = {"label_word": "Category name", "member_centroid": "Other members"}
+PAIR_CONDITIONS = {"intact": "Within categories", "masked": "Masked sentences",
+                   "pooled": "Pooled", "pooled_centred": "Pooled, means removed"}
 # Colour and marker of the metric-free cells, then of the selected metrics in their order.
 SELECTED_METRIC_STYLES = [("primary", "D"), ("secondary", "o"), ("highlight", "s"), ("accent", "^")]
 MARKER_AREA = {"^": 1.6}
@@ -1690,11 +2238,42 @@ def selected_metric_table(rank_results: pd.DataFrame, pair_results: pd.DataFrame
     return pd.DataFrame(rows, columns=SELECTED_METRIC_COLUMNS)
 
 
-def plot_selected_metric_comparison(table: pd.DataFrame, path, print_width: float = None,
-                                    xlims: dict = None) -> None:
-    """Every cell of both studies, one marker per selected metric, the arms side by side and the legend below."""
-    panels = [panel for panel in SELECTED_METRIC_PANELS
-              if ((table.study == panel[0]) & (table.reference == panel[1])).any()]
+CONDITION_FACES = {**dict.fromkeys(("label_word", "intact"), lambda color: color),
+                   **dict.fromkeys(("member_centroid", "masked", "pooled_centred"), lambda color: "white"),
+                   "pooled": lambda color: tuple(0.6 + 0.4 * c for c in to_rgb(color))}
+
+
+def condition_marker(axis, x: float, y: float, condition: str, color: str, marker: str, size: float) -> None:
+    """One value: filled for the category name and the intact sentences, hollow for the other members and the masked
+    sentences, tinted for pooled, hollow with a dot for pooled and centred."""
+    filled = condition in ("label_word", "intact")
+    axis.scatter([x], [y], s=size if filled else 0.7 * size, marker=marker, color=[CONDITION_FACES[condition](color)],
+                 edgecolor="white" if filled else color, linewidth=0.4 if filled else 0.8, zorder=4 if filled else 3)
+    if condition == "pooled_centred":
+        axis.scatter([x], [y], s=size * 0.1, marker="o", color=color, linewidth=0, zorder=3)
+
+
+def _condition_handles(conditions: dict, color: str, size: float) -> list:
+    """The legend markers of a panel's conditions."""
+    line = lambda marker, area, face, edge: Line2D([], [], ls="", marker=marker, color=color, markersize=np.sqrt(area),
+                                                   markerfacecolor=face, markeredgewidth=edge)
+    handles = [line("D", 0.7 * size, CONDITION_FACES[condition](color), 0.8) for condition in conditions]
+    return [(handle, line("o", 0.1 * size, color, 0)) if condition == "pooled_centred" else handle
+            for condition, handle in zip(conditions, handles)]
+
+
+def plot_selected_metric_comparison(table: pd.DataFrame, path, print_width: float = None, xlims: dict = None,
+                                    ceilings: dict = None, common_pairs: pd.DataFrame = None,
+                                    legend: bool = True) -> None:
+    """Every cell of both studies, one marker per selected metric, the typicality ranking with its two references
+    beside the pair similarity, the conditions of a panel told apart by the fill of the marker and named under it. With
+    common_pairs, the table of common_pair_cells, the pair panel holds its four conditions, and ceilings gives the
+    noise ceiling of each study. Without legend, the figure relies on the one of the figure under it."""
+    ceilings = ceilings or {}
+    table = table.assign(condition=table["reference"].replace("pairs", "intact"))
+    if common_pairs is not None:
+        table = pd.concat([table[table.study != "B"], common_pairs.assign(study="B")], ignore_index=True)
+    panels = [study for study in SELECTED_METRIC_PANELS if (table.study == study).any()]
     if not panels:
         return
     printing = print_width is not None
@@ -1702,45 +2281,65 @@ def plot_selected_metric_comparison(table: pd.DataFrame, path, print_width: floa
     metrics = list(dict.fromkeys(metric for metric in table.metric if metric != "none"))
     styles = {metric: (SERIES_COLORS[color], marker)
               for metric, (color, marker) in zip(["none", *metrics], SELECTED_METRIC_STYLES)}
-    offsets = dict(zip(metrics, np.linspace(-0.25, 0.25, len(metrics)) if len(metrics) > 1 else [0.0]))
-    size = 16 if printing else 42
-    figsize = ((print_width, 0.22 * len(models) + 0.9) if printing
-               else (4.3 * len(panels), 0.5 * len(models) + 1.4))
+    offsets = dict(zip(metrics, np.linspace(-0.27, 0.27, len(metrics)) if len(metrics) > 1 else [0.0]))
+    size = 20 if printing else 42
+    figsize = (print_width, 0.285 * len(models) + 0.8) if printing else (6.5 * len(panels), 0.8 * len(models) + 1.4)
     with print_style(printing):
-        fig, axes = plt.subplots(1, len(panels), squeeze=False, figsize=figsize)
-        axes = axes.ravel()
-        for index, (axis, (study, reference, title, xlabel)) in enumerate(zip(axes, panels)):
-            arm = table[(table.study == study) & (table.reference == reference)]
-            base = arm.loc[arm.model == "jaccard", "value"]
+        fig, axes = plt.subplots(1, len(panels), squeeze=False, figsize=figsize,
+                                 gridspec_kw={"width_ratios": [1 if study == "A" else 1.4 for study in panels]})
+        axes, conditions = axes.ravel(), {}
+        for index, (axis, study) in enumerate(zip(axes, panels)):
+            arm = table[table.study == study]
+            order = TYPICALITY_CONDITIONS if study == "A" else PAIR_CONDITIONS
+            conditions[study] = {key: label for key, label in order.items() if key in set(arm.condition)}
+            spread = dict(zip(conditions[study], np.linspace(-0.3, 0.3, len(conditions[study]))
+                              if len(conditions[study]) > 1 else [0.0]))
+            base = arm[(arm.model == "jaccard") & (arm.condition == next(iter(conditions[study])))].value
             if not base.empty:
                 axis.axvline(float(base.iloc[0]), color=DETAIL_COLOR, linewidth=0.8, linestyle="--", zorder=1)
-            if study == "A":
-                axis.axvline(CHANCE_ACCURACY, color=DETAIL_COLOR, linewidth=0.8, linestyle=":", zorder=1)
+            axis.axvline(CHANCE_ACCURACY if study == "A" else 0, color=DETAIL_COLOR, linewidth=0.8, linestyle=":",
+                         zorder=1)
+            if study in ceilings:
+                axis.axvline(ceilings[study], color=DETAIL_COLOR, linewidth=0.8, zorder=1)
             if "text" in models:
                 axis.axhline(models.index("text") - 0.5, color=DETAIL_COLOR, linewidth=0.5, zorder=1)
             for row in arm.itertuples():
                 color, marker = styles[row.metric]
-                axis.scatter([row.value], [models.index(row.model) + offsets.get(row.metric, 0.0)],
-                             s=size * MARKER_AREA.get(marker, 1), marker=marker, color=color, edgecolor="white", linewidth=0.4, zorder=3)
+                nudge = 0.2 * spread[row.condition] if study == "A" else 0
+                shift = 0.5 * spread[row.condition] if row.metric == "none" and study == "A" else (
+                    spread[row.condition] if row.metric == "none" else offsets[row.metric] + nudge)
+                condition_marker(axis, row.value, models.index(row.model) + shift, row.condition, color, marker,
+                                 size * MARKER_AREA.get(marker, 1))
             axis.set_yticks(range(len(models)))
             axis.set_yticklabels([GRID_NOTATION[model] for model in models])
             axis.tick_params(labelleft=index == 0)
             axis.set_ylim(len(models) - 0.5, -0.5)
             if xlims and study in xlims:
                 axis.set_xlim(*xlims[study])
-            axis.set_xlabel(xlabel)
+            elif study in ceilings:
+                axis.set_xlim(right=ceilings[study] + 0.04)
+            title, xlabel = SELECTED_METRIC_PANELS[study]
+            axis.set_xlabel(xlabel.replace("_W", "") if {"pooled"} & set(conditions[study]) else xlabel)
             axis.set_title(title)
         handles = [Line2D([], [], ls="", marker=styles[key][1], color=styles[key][0], markeredgecolor="white",
                           markersize=np.sqrt(size * MARKER_AREA.get(styles[key][1], 1)), label=label)
                    for key, label in [*[(metric, profile_metric_label(metric)) for metric in metrics],
-                                      ("none", "Cell without S or z")]]
+                                      ("none", "Without S or z")]]
         handles += [Line2D([], [], color=DETAIL_COLOR, linewidth=0.8, linestyle="--", label="{J}"),
                     Line2D([], [], color=DETAIL_COLOR, linewidth=0.8, linestyle=":", label="Chance")]
+        if ceilings:
+            handles.append(Line2D([], [], color=DETAIL_COLOR, linewidth=0.8, label="Noise ceiling"))
         if not printing:
             set_suptitle(fig, "Every feature set of Studies A and B, one layer-profile metric per group, "
                               "mean over held-out categories")
         fig.tight_layout()
-        legend_below(list(axes), handles, [handle.get_label() for handle in handles], ncol=3)
+        for axis, study in zip(axes, panels) if legend else []:
+            if len(conditions[study]) > 1:
+                legend_below(list(axes), _condition_handles(conditions[study], styles["none"][0], size),
+                             list(conditions[study].values()), ncol=1 if study == "A" else 2, under=axis,
+                             columnspacing=1, handletextpad=0.2)
+        if legend:
+            legend_below(list(axes), handles, [handle.get_label() for handle in handles], ncol=4, pad=36)
         fig.savefig(path, dpi=300, bbox_inches="tight")
         plt.close(fig)
 
@@ -2591,6 +3190,40 @@ def plot_concept_graph(coords: np.ndarray, edges: pd.DataFrame, items: list,
     plt.close(fig)
 
 
+def plot_link_graph(edges: pd.DataFrame, category_of: dict, color_map: dict, out_path) -> dict:
+    """The link graph at print width without the words, laid out by its own links. Returns the position of every
+    concept."""
+    graph = nx.Graph()
+    graph.add_nodes_from(sorted(set(edges.concept_a) | set(edges.concept_b)))
+    graph.add_weighted_edges_from(sorted(zip(edges.concept_a, edges.concept_b, edges.weight)))
+    place = nx.spring_layout(graph, k=2.0 / np.sqrt(len(graph)), iterations=300, seed=CLUSTER_SEED, weight=None)
+    home = lambda concepts: concepts.map(lambda c: category_of.get(c, c))
+    within = home(edges.concept_a).eq(home(edges.concept_b)).to_numpy()
+    lines = [[place[a], place[b]] for a, b in zip(edges.concept_a, edges.concept_b)]
+    width = 0.3 + 1.2 * ((edges.weight - edges.weight.min()) / max(np.ptp(edges.weight), 1e-12)).to_numpy()
+    members = [c for c in graph if c in category_of]
+    names = [c for c in graph if c not in category_of]
+    with print_style():
+        fig, ax = plt.subplots(figsize=(PRINT_WIDTH["half"], 3.5))
+        for keep, color in ((within, "#b9bfd0"), (~within, "#3d3d5c")):
+            ax.add_collection(LineCollection([line for line, k in zip(lines, keep) if k], linewidths=width[keep],
+                                             colors=color, zorder=1))
+        ax.scatter(*np.array([place[c] for c in members]).T, s=9, c=[color_map[category_of[c]] for c in members],
+                   linewidths=0, zorder=2)
+        if names:
+            ax.scatter(*np.array([place[c] for c in names]).T, s=26, marker="D", linewidths=0.6, edgecolors="black",
+                       c=[color_map.get(c, "#999999") for c in names], zorder=3)
+        ax.autoscale_view()
+        ax.set_axis_off()
+        handles = [Line2D([], [], marker="o", ls="", color=color_map[n], ms=4, label=n.capitalize())
+                   for n in sorted(color_map)]
+        fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, columnspacing=1.0, handletextpad=0.2)
+        fig.subplots_adjust(left=0.01, right=0.99, top=0.99, bottom=0.17)
+        fig.savefig(out_path, dpi=600)
+        plt.close(fig)
+    return place
+
+
 def _usable_words_summary(spaces: dict, n_items: int) -> str:
     """Words with a usable profile per space, spaces sharing a count folded into one clause."""
     by_count = {}
@@ -2701,10 +3334,69 @@ def run_dendrograms(space: str, distance: np.ndarray, usable: np.ndarray, items:
     }
 
 
+MODULE_SEEDS = 100
+MODULE_DRAWS = 1000
+
+
+def graph_partitions(edges: pd.DataFrame, items: list, seeds: int = MODULE_SEEDS) -> list:
+    """One (modularity, module of every word) per seed of Louvain modularity maximisation on the edge weights of a link
+    graph, the highest modularity first, modules numbered from the largest. Words and edges are sorted first, since the
+    algorithm visits them in the order given."""
+    graph = nx.Graph()
+    graph.add_nodes_from(sorted(items))
+    graph.add_weighted_edges_from(edges.sort_values(["concept_a", "concept_b"])[["concept_a", "concept_b", "weight"]]
+                                  .itertuples(index=False))
+    scored = []
+    for seed in range(seeds):
+        partition = nx.community.louvain_communities(graph, weight="weight", seed=seed)
+        ordered = sorted(partition, key=lambda module: (-len(module), min(module)))
+        index = {word: number for number, module in enumerate(ordered, 1) for word in module}
+        scored.append((float(nx.community.modularity(graph, partition, weight="weight")),
+                       pd.Series([index[word] for word in items], index=items)))
+    return sorted(scored, key=lambda pair: -pair[0])
+
+
+def graph_modules(edges: pd.DataFrame, items: list, seeds: int = MODULE_SEEDS) -> tuple[pd.Series, float]:
+    """The module of every word in the partition of highest modularity over the seeds, and that modularity."""
+    modularity, assignment = graph_partitions(edges, items, seeds)[0]
+    return assignment, modularity
+
+
+def module_purity(assignment: pd.Series, categories: pd.Series, draws: int = MODULE_DRAWS, seed: int = 0) -> dict:
+    """Share of the categorized words whose module's most frequent category is their own, its mean and one-sided p under
+    categories reassigned over them, and the adjusted Rand index of modules and categories, which corrects for chance.
+    """
+    own = categories.reindex(assignment.index).dropna()
+    modules, labels = pd.factorize(assignment[own.index])[0], pd.factorize(own)[0]
+
+    def purity(shuffled):
+        table = np.zeros((modules.max() + 1, labels.max() + 1))
+        np.add.at(table, (modules, shuffled), 1)
+        return table.max(axis=1).sum() / len(labels)
+
+    rng, observed = np.random.default_rng(seed), purity(labels)
+    null = np.array([purity(rng.permutation(labels)) for _ in range(draws)])
+    return {"purity": observed, "null_purity": float(null.mean()), "p": upper_permutation_p(observed, null),
+            "adjusted_rand": float(adjusted_rand_score(labels, modules))}
+
+
+def module_contents(assignment: pd.Series, categories: pd.Series) -> pd.DataFrame:
+    """One row per module, the largest first: its words by category, its most frequent category and that one's share."""
+    rows = []
+    for number, words in assignment.groupby(assignment).groups.items():
+        own = categories.reindex(words)
+        counts = own.value_counts()
+        rows.append({"module": number, "n_words": len(words), "main_category": counts.index[0],
+                     "main_category_share": counts.iloc[0] / len(words), "n_categories": len(counts),
+                     "words": ", ".join(sorted(words, key=lambda word: (-counts[own[word]], own[word], word)))})
+    return pd.DataFrame(rows).sort_values(["n_words", "module"], ascending=[False, True], ignore_index=True)
+
+
 def run_linkgraph(name: str, label: str, similarity: np.ndarray, distance: np.ndarray,
                   items: list, meta: pd.DataFrame, out_dir, tokens: pd.DataFrame | None = None) -> dict:
     """
-    One link graph: its figure, its edge list, and its domain-structure test.
+    One link graph: its figure, its edge list, its domain-structure test, and its Louvain modules against the
+    categories.
 
     ``similarity`` drives the edges and ``distance`` the layout, and the caller passes the
     two forms of the SAME quantity, see _layout_coordinates for why that matters.
@@ -2718,6 +3410,17 @@ def run_linkgraph(name: str, label: str, similarity: np.ndarray, distance: np.nd
     plot_concept_graph(coords, edges, items, meta, CLUSTER_COLOR_MAP[0],
                        f"Concept graph, edge thickness = {label} "
                        f"(top {GRAPH_NEIGHBORS} per word)", out_dir / "concept_graph.png")
+    categories = meta.dropna(subset=["category"]).set_index("concept")["category"]
+    partitions = [
+        (value, modules[modules.index.isin(categories.index)]) for value, modules in graph_partitions(edges, items)
+    ]
+    modularity, assignment = partitions[0]
+    modules = {}
+    if len(assignment):
+        save_dataframe(module_contents(assignment, categories), out_dir / "concept_graph_modules.csv")
+        over_seeds = [adjusted_rand_score(categories[found.index], found) for _, found in partitions]
+        modules = {**module_purity(assignment, categories), "adjusted_rand_seed_mean": float(np.mean(over_seeds)),
+                   "adjusted_rand_seed_sd": float(np.std(over_seeds, ddof=1))}
     counts = edges["edge_type"].value_counts()
     return {
         "graph": name,
@@ -2732,6 +3435,9 @@ def run_linkgraph(name: str, label: str, similarity: np.ndarray, distance: np.nd
         "cross_category_same_first_token": (
             int(edges.loc[edges["edge_type"] == "cross category", "same_first_token"].sum())
             if tokens is not None and not tokens.empty else np.nan),
+        "n_modules": assignment.nunique(),
+        "modularity": modularity,
+        **{f"module_{key}": value for key, value in modules.items()},
     }
 
 
@@ -3162,24 +3868,34 @@ CONFOUND_KNOTS = 5
 COUNT_STRATUM = 5
 MIN_SUBLAYER_COVERAGE = 0.9
 WHOLE_MODEL = "whole_model"
-DECODING_FEATURES = {"profile": "Depth profile", "profile_raw": "Depth profile, confounds kept",
-                     "confounds": "Confounds alone", "descriptors": "Center of mass and entropy",
+# The properties of a word regressed out of its profile, in the order of the confound columns.
+CONFOUNDS = ("size", "tokens", "frequency")
+DECODING_FEATURES = {"profile": "Depth profile",
+                     **{f"removed_{'_'.join(names)}": f"Removed: {', '.join(names)}"
+                        for size in (2, 1) for names in itertools.combinations(CONFOUNDS, size)},
+                     "profile_raw": "Removed: nothing", "confounds": "Confounds alone",
+                     "descriptors": "Center of mass and entropy",
                      **{f"quarter_{q}": f"Quarter {q} of depth" for q in range(1, DEPTH_BANDS + 1)}}
 NULL_FEATURES = ["profile", "descriptors", *(f"quarter_{q}" for q in range(1, DEPTH_BANDS + 1))]
 
 
 class ConfoundBasis(BaseEstimator, TransformerMixin):
-    """The confound columns with the first, log expert count, as a cubic spline with knots at training quantiles."""
+    """The confound columns with the first, log expert count, as a cubic spline with knots at training quantiles, all
+    of them linear without knots."""
 
     def __init__(self, n_knots: int = CONFOUND_KNOTS):
         self.n_knots = n_knots
 
     def fit(self, Z, y=None):
+        if not self.n_knots:
+            return self
         self.spline_ = SplineTransformer(n_knots=self.n_knots, degree=3, knots="quantile",
                                          extrapolation="linear").fit(Z[:, :1])
         return self
 
     def transform(self, Z):
+        if not self.n_knots:
+            return Z
         return np.column_stack([self.spline_.transform(Z[:, :1]), Z[:, 1:]])
 
 
@@ -3204,9 +3920,10 @@ class ConfoundRegression(BaseEstimator, TransformerMixin):
 
 
 def category_decoder(mode: str, n_confounds: int):
-    """L2 multinomial logistic regression on standardized features, after confound regression ("adjusted"), on the
-    features alone ("raw") or on the confound basis alone ("confounds")."""
-    first = {"adjusted": [ConfoundRegression(n_confounds)], "raw": [], "confounds": [ConfoundBasis()]}[mode]
+    """L2 multinomial logistic regression on standardized features, after confound regression ("adjusted", or
+    "adjusted_linear" when the expert count is not among the confounds), on the features alone ("raw") or on the confound basis alone ("confounds")."""
+    first = {"adjusted": [ConfoundRegression(n_confounds)], "adjusted_linear": [ConfoundRegression(n_confounds, 0)],
+             "raw": [], "confounds": [ConfoundBasis()]}[mode]
     return make_pipeline(*first, StandardScaler(),
                          LogisticRegression(C=DECODING_C, class_weight="balanced", max_iter=5000))
 
@@ -3361,14 +4078,46 @@ def _category_floor(y: np.ndarray) -> int:
     return int(np.bincount(y).min()) if len(y) else 0
 
 
+def count_shape_correlations(
+    counts: np.ndarray, categories: np.ndarray, draws: int = 50, seed: int = 0
+) -> pd.DataFrame:
+    """Spearman correlation of the expert count with the shape of the profile, within the categories (weighted by their
+    members) and pooled, over all units and as the mean over draws that cut every set at random to the smallest one."""
+    counts, rng = np.asarray(counts, dtype=int), np.random.default_rng(seed)
+    totals = counts.sum(axis=1)
+
+    def coefficients(table):
+        profiles = table / table.sum(axis=1, keepdims=True)
+        centre, entropy = profile_descriptors(profiles).T
+        shapes = {
+            "entropy": entropy,
+            "largest_block_share": profiles.max(axis=1),
+            "empty_blocks": (table == 0).sum(axis=1),
+            "center_of_mass": centre,
+        }
+        return pd.DataFrame({name: [spearman_test(totals, shape, groups=groups, n_draws=0)["rho"]
+                                    for groups in (categories, None)] for name, shape in shapes.items()},
+                            index=["within_rho", "pooled_rho"]).T
+
+    smallest = int(totals.min())
+    equal = sum(coefficients(np.array([rng.multivariate_hypergeometric(row, smallest) for row in counts]))
+                for _ in range(draws)) / draws
+    return (coefficients(counts).join(equal.add_suffix("_equal_size")).rename_axis("shape").reset_index()
+            .assign(n_concepts=len(counts), smallest_set=smallest))
+
+
 def decode_whole_model(counts: np.ndarray, shared: np.ndarray, rows: np.ndarray, y: np.ndarray, n_blocks: int,
-                       seeds, n_permutations: int) -> dict:
+                       seeds, n_permutations: int, shared_names: list) -> dict:
     """Every feature set of the whole model on its own usable members, the null of the profile, the descriptors
-    and the four quarters, the confusion counts and the activation patterns."""
+    and the four quarters, the confusion counts and the activation patterns. The profile is also decoded with every other
+    combination of the confounds regressed out, shared_names being "tokens" and "frequency" for the shared columns."""
     profiles, confounds = representation_features(counts, shared, rows)
-    k = confounds.shape[1]
+    k, names = confounds.shape[1], ["size", *shared_names]
     bands = depth_bands(np.arange(n_blocks), n_blocks)
     sets = {"profile": (np.hstack([profiles, confounds]), "adjusted", k),
+            **{f"removed_{'_'.join(names[c] for c in chosen)}":
+                   (np.hstack([profiles, confounds[:, chosen]]), "adjusted" if 0 in chosen else "adjusted_linear", size)
+               for size in range(k - 1, 0, -1) for chosen in map(list, itertools.combinations(range(k), size))},
             "profile_raw": (profiles, "raw", k),
             "confounds": (confounds, "confounds", k),
             "descriptors": (np.hstack([profile_descriptors(profiles), confounds]), "adjusted", k),
@@ -3382,7 +4131,8 @@ def decode_whole_model(counts: np.ndarray, shared: np.ndarray, rows: np.ndarray,
     null_max = null[:, [NULL_FEATURES.index(q) for q in quarters]].max(axis=1)
     rows_out = []
     for name, result in results.items():
-        extra = {"n_concepts": len(y), "n_features": sets[name][0].shape[1] - (k if sets[name][1] == "adjusted" else 0)}
+        features, mode, n_confounds = sets[name]
+        extra = {"n_concepts": len(y), "n_features": features.shape[1] - (n_confounds if mode.startswith("adjusted") else 0)}
         if name in quarters:
             blocks = np.flatnonzero(bands == quarters.index(name))
             extra |= {"first_block": int(blocks[0]), "last_block": int(blocks[-1])}
@@ -3479,9 +4229,11 @@ def execute_study_e_category_decoding(scope, concept_metadata: pd.DataFrame, tok
         return {}
     out_dir = study_dir(module_out_dir, "E")
     seeds = range(DECODING_REPEATS)
-    whole = decode_whole_model(counts[WHOLE_MODEL], shared, rows, y, n_blocks, seeds, n_permutations)
+    whole = decode_whole_model(counts[WHOLE_MODEL], shared, rows, y, n_blocks, seeds, n_permutations,
+                               ["frequency" if name == frequency_column else "tokens" for name in shared_names])
     whole["accuracy"].insert(0, "confounds_used", ", ".join(["log_expert_count", *shared_names]))
     save_dataframe(whole["accuracy"], out_dir / "decoding_accuracy.csv")
+    save_dataframe(count_shape_correlations(counts[WHOLE_MODEL][rows], y), out_dir / "decoding_count_shape.csv")
     repetitions = [row for name, result in whole["results"].items()
                    for row in _repetition_rows("whole_model", WHOLE_MODEL, name, result)]
     folds = [row for name, result in whole["results"].items()
@@ -3792,6 +4544,10 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
                            dir_a / "ranker_partials.csv")
             plot_ranker_comparison(rank_results, per_category, dir_a)
             plot_category_dumbbell(per_category, dir_a)
+            if scope.is_whole_model:
+                within_fit, within_detail = run_ranking_within_fits(study_a, with_text=text is not None)
+                save_dataframe(within_fit, dir_a / "ranking_within_fit.csv")
+                save_dataframe(within_detail, dir_a / "ranking_within_fit_per_category.csv")
         if per_pair:
             plot_accuracy_by_gap(per_pair, dir_a)
             plot_pair_errors(per_pair, study_a, dir_a)
@@ -3815,6 +4571,24 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
             save_dataframe(pair_partials(pair_table, ACTIVE_METRICS, with_text=text is not None),
                            dir_b / "pair_similarity_partials.csv")
             plot_pair_similarity(pair_results, pair_per_category, dir_b)
+            if scope.is_whole_model:
+                within_fit, within_detail = run_pair_within_fits(pair_table, with_text=text is not None)
+                save_dataframe(within_fit, dir_b / "pair_similarity_within_fit.csv")
+                save_dataframe(within_detail, dir_b / "pair_similarity_within_fit_per_category.csv")
+                triplets, triplet_detail = run_pair_triplets(pair_table, with_text=text is not None)
+                raters = triplet_detail.category.map(rater_split_triplets())
+                save_dataframe(triplets.assign(rater_halves=np.average(raters, weights=triplet_detail.triplets)),
+                               dir_b / "pair_similarity_triplets.csv")
+                save_dataframe(triplet_detail.assign(rater_halves=raters),
+                               dir_b / "pair_similarity_triplets_per_category.csv")
+                save_dataframe(run_pair_bootstrap(pair_table, with_text=text is not None),
+                               dir_b / "pair_similarity_bootstrap.csv")
+                save_dataframe(run_pooled_agreement(pair_table, with_text=text is not None),
+                               dir_b / "pair_similarity_pooled.csv")
+                save_dataframe(run_profile_reliability(scope.expert_df, pair_table), dir_b / "profile_reliability.csv")
+                agreement = per_category_agreement(pair_per_category, pair_table)
+                save_dataframe(agreement.rename_axis("category").reset_index(), dir_b / "per_category_agreement.csv")
+                plot_per_category_agreement(agreement, dir_b / "per_category_agreement.png")
         else:
             log.warning(f"  [{scope.label}] Study B produced no results, too few rated pairs "
                         f"survived on {len(study_b)} concepts.")
@@ -3833,7 +4607,12 @@ def execute_module_5_typicality_prediction(scope, concept_metadata: pd.DataFrame
     selected = selected_metric_table(rank_results, pair_results)
     if not selected.empty:
         save_dataframe(selected, out_dir / "selected_metric_comparison.csv")
-        plot_selected_metric_comparison(selected, out_dir / "selected_metric_comparison.png")
+        plot_selected_metric_comparison(
+            selected,
+            out_dir / "selected_metric_comparison.png",
+            ceilings={**({} if rank_results.empty else {"A": mean_typicality_ceiling()}),
+                      **({} if pair_results.empty else {"B": float(pair_results.noise_ceiling_mean.iloc[0])})},
+        )
 
     # Study C needs neither design frame. It reads scope.expert_df directly and keeps
     # every word with a usable profile, labels included, so it runs even at thresholds

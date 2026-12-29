@@ -1,9 +1,10 @@
 """
 Textbook statistics shared by several files: Spearman's rho over all items or within groups, its partial form, the
 two-sided permutation p of both, the Spearman-Brown correction and the noise ceiling, the one-sided permutation p of a
-score, the corrected resampled t test of two cross-validated learners and Holm's adjustment.
+score, the corrected resampled t test of two cross-validated learners, the sign-flip test of paired differences and
+Holm's adjustment.
 
-Used by every correlation and permutation test of modules 1 to 5, by module 5's category decoding and by the
+Used by every correlation and permutation test of modules 1 to 6, by module 5's category decoding and by the
 human-rating noise ceiling.
 
 Explanations: documentation/README.md, section "Correlations and permutation tests".
@@ -33,6 +34,12 @@ def spearman_brown(reliability: float) -> float:
     if not np.isfinite(reliability) or reliability <= -1.0:
         return np.nan
     return float(2.0 * reliability / (1.0 + reliability))
+
+
+def ranking_ceiling(reliability: float) -> float:
+    """Highest accuracy a predictor free of measurement noise can reach when it orders two items by a measure of this
+    reliability, for normally distributed values."""
+    return float(0.5 + np.arcsin(np.sqrt(reliability)) / np.pi)
 
 
 def noise_ceiling(reliability):
@@ -72,6 +79,23 @@ def residuals(values, controls=(), groups=None) -> np.ndarray:
         design = np.column_stack([np.ones(len(rows)), *(control[rows] for control in controls)])
         out[rows] = values[rows] - design @ np.linalg.lstsq(design, values[rows], rcond=None)[0]
     return out
+
+
+def weighted_spearman(x, y, weights) -> np.ndarray:
+    """Spearman's rho with every item repeated as often as its integer weight, per row of weights, NaN where
+    constant."""
+    weights = np.atleast_2d(np.asarray(weights, dtype=float))
+
+    def centred_ranks(values):
+        _, level = np.unique(values, return_inverse=True)
+        counts = weights @ np.eye(level.max() + 1)[level]
+        ranks = (np.cumsum(counts, axis=1) - (counts - 1) / 2)[:, level]
+        return ranks - ((weights * ranks).sum(axis=1) / np.maximum(weights.sum(axis=1), 1))[:, None]
+
+    a, b = centred_ranks(np.asarray(x, dtype=float)), centred_ranks(np.asarray(y, dtype=float))
+    spread = (weights * a ** 2).sum(axis=1) * (weights * b ** 2).sum(axis=1)
+    return np.divide((weights * a * b).sum(axis=1), np.sqrt(spread), out=np.full(len(weights), np.nan),
+                     where=spread > _TOLERANCE)
 
 
 def permutation_p(observed, null):
@@ -299,6 +323,15 @@ def corrected_resampled_t(differences, test_train_ratio: float) -> tuple[float, 
         return np.nan, np.nan
     t = float(values.mean() / math.sqrt(variance))
     return t, float(2 * stats.t.sf(abs(t), len(values) - 1))
+
+
+def sign_flip_p(differences, draws: int = 100000, seed: int = 0) -> float:
+    """Two-sided p of the mean of paired differences under random sign flips, itself counted, NaN pairs left out."""
+    values = np.asarray(differences, dtype=float)
+    values = values[np.isfinite(values)]
+    flips = np.random.default_rng(seed).choice([-1, 1], (draws, len(values)))
+    null = np.abs((flips * values).mean(axis=1))
+    return float((1 + (null >= abs(values.mean()) - _TOLERANCE).sum()) / (1 + draws))
 
 
 def holm(p_values) -> np.ndarray:

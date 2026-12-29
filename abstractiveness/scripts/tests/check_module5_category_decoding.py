@@ -17,6 +17,11 @@ Checks:
      highest of the four.
   7. The whole study runs on a synthetic expert frame with two sub-layers and writes every table, the
      comparison holding the two families with Holm-adjusted p no smaller than the raw p.
+  8. The row that keeps the frequency equals the main row when the frequency is constant, is above it
+     when the frequency follows the planted signal, and is left out without a frequency column.
+  9. count_shape_correlations gives the within-category and pooled Spearman correlations of the expert count
+     with the shape of the profile, and cutting every set to the smallest one removes a relation that comes
+     from set size alone and keeps a planted one.
 
 Usage, from scripts/:
     python tests/check_module5_category_decoding.py
@@ -32,7 +37,8 @@ from scipy import stats
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from core.analysis_scopes import AnalysisScope
 from modules.module_5_typicality_prediction import (ConfoundBasis, ConfoundRegression, WHOLE_MODEL, count_strata,
-                                                    decode, decoding_counts, execute_study_e_category_decoding,
+                                                    count_shape_correlations, decode, decode_whole_model,
+                                                    decoding_counts, execute_study_e_category_decoding,
                                                     permutation_null, stratified_permutation)
 from utils.statistics import corrected_resampled_t, holm, upper_permutation_p
 from _report import run
@@ -123,6 +129,47 @@ def checks(failures: list) -> str:
                                     count_strata(confounds[:, 0]), 39)
     assert upper_permutation_p(planted_ba, planted_null[:, 0]) == 1 / 40, "planted signal not significant"
 
+    planted_counts = np.vstack(
+        [rng.multinomial(n, profile) for n, profile in zip(rng.integers(60, 400, len(y)), planted)]
+    )
+    every = np.ones(len(y), dtype=bool)
+    ba = {}
+    for name, frequency in (
+        ("constant", np.full(len(y), 4.0)),
+        ("signal", planted[:, 6] + rng.normal(0, 0.01, len(y))),
+    ):
+        table = decode_whole_model(planted_counts, np.column_stack([confounds[:, 1], frequency]), every, y, N_BLOCKS,
+                                   SEEDS, 0, ["tokens", "frequency"])["accuracy"].set_index("features").ba
+        ba[name] = (table["profile"], table["removed_size_tokens"])
+        combinations = {"profile", "profile_raw", "removed_size", "removed_tokens", "removed_frequency",
+                        "removed_size_tokens", "removed_size_frequency", "removed_tokens_frequency"}
+        assert combinations <= set(table.index), combinations - set(table.index)
+        linear = np.hstack([planted_counts / planted_counts.sum(axis=1, keepdims=True), frequency[:, None]])
+        direct = decode((linear, "adjusted_linear", 1), y, SEEDS)["pooled"].mean()
+        assert np.isclose(table["removed_frequency"], direct), (table["removed_frequency"], direct)
+    assert np.isclose(*ba["constant"]) and ba["signal"][1] > ba["signal"][0] + 0.03, ba
+    without = decode_whole_model(planted_counts, confounds[:, 1:2], every, y, N_BLOCKS, SEEDS, 0, ["tokens"])["accuracy"]
+    assert not any("frequency" in name for name in without.features), "a frequency row without a frequency column"
+    assert without.label.notna().all(), without
+    linear = ConfoundRegression(2, 0).fit(np.hstack([X, Z[:, 1:]])[:40])
+    basis = np.column_stack([np.ones(40), Z[:40, 1:]])
+    expected = X[40:] - np.column_stack([np.ones(len(X) - 40), Z[40:, 1:]]) @ np.linalg.lstsq(basis, X[:40], rcond=None)[0]
+    assert np.allclose(linear.transform(np.hstack([X, Z[:, 1:]])[40:]), expected), "linear confound regression"
+
+    sizes = np.geomspace(20, 3000, len(y)).astype(int)[rng.permutation(len(y))]
+    same = np.vstack(
+        [rng.multinomial(n, np.linspace(1, 3, N_BLOCKS) / np.linspace(1, 3, N_BLOCKS).sum()) for n in sizes]
+    )
+    peaked = np.vstack([rng.multinomial(n, softmax(np.arange(N_BLOCKS)[None] * (n / 3000))[0]) for n in sizes])
+    by_size, by_shape = (
+        count_shape_correlations(counts_, y).set_index("shape").loc["entropy"] for counts_ in (same, peaked)
+    )
+    assert by_size.pooled_rho > 0.6 and abs(by_size.pooled_rho_equal_size) < 0.25, by_size.to_dict()
+    assert by_shape.pooled_rho_equal_size < -0.5, by_shape.to_dict()
+    shape = same / same.sum(axis=1, keepdims=True)
+    direct = stats.spearmanr(np.log(same.sum(axis=1)), shape.max(axis=1)).statistic
+    assert np.isclose(count_shape_correlations(same, y).set_index("shape").pooled_rho["largest_block_share"], direct)
+
     concepts = [f"w{i}" for i in range(len(y))]
     member_counts = {c: rng.poisson(4, (N_BLOCKS, 2)) + np.eye(N_BLOCKS, 2, -int(k))[:, ::-1] * 6
                      for c, k in zip(concepts, y % 4)}
@@ -135,15 +182,30 @@ def checks(failures: list) -> str:
         out = execute_study_e_category_decoding(scope, metadata, tokens, "frequency_zipf_openwebtext_lemma",
                                                 Path(folder), n_permutations=9)
         written = {path.name for path in (Path(folder) / "5.5_category_decoding").iterdir()}
-    expected_files = {"decoding_accuracy.csv", "sublayer_decoding.csv", "sublayer_decoding_tests.csv",
-                      "decoding_repetitions.csv", "decoding_folds.csv", "decoding_null.csv", "decoding_confusion.csv",
-                      "decoding_patterns.csv", "category_decoding.png", "decoding_patterns.png", "decoding_confusion.png"}
+    expected_files = {
+        "decoding_accuracy.csv",
+        "sublayer_decoding.csv",
+        "sublayer_decoding_tests.csv",
+        "decoding_repetitions.csv",
+        "decoding_folds.csv",
+        "decoding_null.csv",
+        "decoding_confusion.csv",
+        "decoding_patterns.csv",
+        "decoding_count_shape.csv",
+        "category_decoding.png",
+        "decoding_patterns.png",
+        "decoding_confusion.png",
+    }
     assert expected_files <= written, expected_files - written
     tests = out["tests"]
     assert tests.family.value_counts().to_dict() == {"against the whole model": 2, "between sub-layers": 1}, tests
     assert (tests.p_holm >= tests.p - 1e-12).all() and len(out["sublayers"]) == 3
-    return (f"t and Holm by hand, confounds regressed on training rows, null {null_ba:.3f}, count-only raw "
-            f"{raw:.3f} adjusted {count_ba:.3f} (count-stratified p {count_p:.2f}), planted {planted_ba:.3f} with quarter 3 highest, study end to end")
+    return (
+        f"t and Holm by hand, confounds regressed on training rows, null {null_ba:.3f}, count-only raw "
+        f"{raw:.3f} adjusted {count_ba:.3f} (count-stratified p {count_p:.2f}), planted {planted_ba:.3f} with "
+        f"quarter 3 highest, entropy against count {by_size.pooled_rho:.2f} from size alone and "
+        f"{by_size.pooled_rho_equal_size:.2f} at equal size, study end to end"
+    )
 
 
 if __name__ == "__main__":

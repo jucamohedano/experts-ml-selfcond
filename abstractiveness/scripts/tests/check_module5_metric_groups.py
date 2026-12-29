@@ -9,8 +9,9 @@ Checks:
   2. selected_metric_table keeps the representatives and the cells without a profile metric, with each value equal
      to the ranking accuracy (Study A, both references) or the rho_W (Study B) it was read from, and skips a
      representative the results lack.
-  3. plot_selected_metric_comparison draws three panels with the nine cells in grid order and thesis notation, one
-     marker per cell and metric, a legend naming the three metrics, and Study B's axis as rho_W.
+  3. plot_selected_metric_comparison draws a typicality and a pair panel with the nine cells in grid order and thesis
+     notation, the two references of the typicality told apart by a filled and a hollow marker, one marker per cell and
+     metric otherwise, a legend naming the three metrics, and Study B's axis as rho_W.
   4. At full print width the figure is no wider than the page, the panels take the x range given for their study,
      only the first names the cells, and the legend sits under every panel.
 
@@ -23,6 +24,7 @@ import tempfile
 
 import numpy as np
 import pandas as pd
+from matplotlib.colors import to_hex
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from modules.shared_layer_profile_measures import (PROFILE_METRICS, PROFILE_METRIC_GROUPS,
@@ -77,29 +79,36 @@ def checks(failures: list) -> str:
         tmp = pathlib.Path(tmp)
         fig = closed_figures(plot_selected_metric_comparison, table, tmp / "a.png")[1][0]
         axes = fig.axes
-        assert len(axes) == 3, len(axes)
+        assert len(axes) == 2, len(axes)
         assert [t.get_text() for t in axes[0].get_yticklabels()] == notation, axes[0].get_yticklabels()
-        assert all(len(points(ax)) == ROWS_PER_ARM for ax in axes), [len(points(ax)) for ax in axes]
+        assert [len(points(ax)) for ax in axes] == [2 * ROWS_PER_ARM, ROWS_PER_ARM], [len(points(ax)) for ax in axes]
+        for reference, hollow in (("label_word", False), ("member_centroid", True)):
+            drawn = [float(c.get_offsets()[0, 0]) for c in axes[0].collections
+                     if (to_hex(c.get_facecolor()[0]) == "#ffffff") == hollow]
+            expected = table[table.reference == reference].value
+            assert np.allclose(sorted(drawn), sorted(expected)), (reference, drawn)
         entries = [t.get_text() for legend in fig.legends for t in legend.get_texts()]
-        for label in ("Jensen-Shannon divergence", "Cosine", "Wasserstein"):
+        for label in ("Jensen-Shannon divergence", "Cosine", "Wasserstein", "Category name", "Other members"):
             assert any(entry.startswith(label) for entry in entries), (label, entries)
-        assert "rho_W" in axes[2].get_xlabel(), axes[2].get_xlabel()
+        assert "rho_W" in axes[1].get_xlabel(), axes[1].get_xlabel()
         assert (tmp / "a.png").exists()
 
         xlims = {"A": (0.4, 0.85), "B": (0.0, 0.65)}
         printed = closed_figures(plot_selected_metric_comparison, table, tmp / "b.png", print_width=6.6,
                                  xlims=xlims)[1][0]
         axes = printed.axes
-        assert [ax.get_xlim() for ax in axes] == [xlims["A"], xlims["A"], xlims["B"]], [ax.get_xlim() for ax in axes]
-        assert [bool(ax.yaxis.get_tick_params()["labelleft"]) for ax in axes] == [True, False, False]
+        assert [ax.get_xlim() for ax in axes] == [xlims["A"], xlims["B"]], [ax.get_xlim() for ax in axes]
+        assert [bool(ax.yaxis.get_tick_params()["labelleft"]) for ax in axes] == [True, False]
         with print_style():
             renderer = printed.canvas.get_renderer()
             width = printed.get_tightbbox(renderer).width
-            legend_top = printed.legends[0].get_window_extent(renderer).y1
+            legend_top = max(legend.get_window_extent(renderer).y1 for legend in printed.legends)
             lowest = min(ax.get_tightbbox(renderer).y0 for ax in axes)
         assert width <= 6.6 + 0.05, f"print figure {width:.2f} in wide"
+        bare = closed_figures(plot_selected_metric_comparison, table, tmp / "c.png", print_width=6.6, legend=False)[1][0]
+        assert not bare.legends and len(bare.axes) == 2, bare.legends
         assert legend_top <= lowest + 1, f"legend top {legend_top:.0f} px above the panels' bottom {lowest:.0f} px"
-    return (f"{len(members)} metrics in three groups, {len(table)} selected rows equal to their inputs, three panels "
+    return (f"{len(members)} metrics in three groups, {len(table)} selected rows equal to their inputs, two panels "
             f"of nine cells, print figure {width:.2f} in wide")
 
 

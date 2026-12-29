@@ -8,6 +8,8 @@ Checks:
   4. The lookup holds every pair and orders two anchor pairs correctly.
   5. Split-half reliabilities exist for every category and fall in a plausible range, and each category's noise
      ceiling is the square root of its reliability.
+  6. The typicality ceiling of a simulated predictor without noise matches the formula, and on the real raters it
+     exceeds the agreement of one half of them with the other.
 
 Usage, from scripts/:
     python tests/check_human_similarity_loader.py
@@ -15,10 +17,12 @@ Usage, from scripts/:
 import json
 import pathlib
 import sys
+import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from core.human_similarity_ratings import (load_human_similarity, human_noise_ceiling, human_pair_lookup,
-                                          human_split_half_reliability)
+                                          human_split_half_reliability, human_typicality_ceiling)
+from utils.statistics import ranking_ceiling
 from _report import run
 
 METADATA = pathlib.Path(__file__).resolve().parents[3] / "abstractiveness/assets/metadata_Richie_HSJ.json"
@@ -63,6 +67,18 @@ def checks(failures: list) -> str:
             failures.append(f"{category} reliability {value:.3f} outside the plausible range")
         if abs(ceiling[category] - value ** 0.5) > 1e-12:
             failures.append(f"{category} ceiling {ceiling[category]:.4f} is not the square root of {value:.4f}")
+    assert ranking_ceiling(1.0) == 1.0 and ranking_ceiling(0.0) == 0.5, "the ceiling must run from chance to 1"
+    rng = np.random.default_rng(0)
+    true = rng.normal(size=(2, 200000))
+    observed = true + rng.normal(scale=0.5, size=true.shape)
+    simulated = np.mean(np.sign(true[0] - true[1]) == np.sign(observed[0] - observed[1]))
+    if abs(simulated - ranking_ceiling(1 / 1.25)) > 0.005:
+        failures.append(f"simulated ranking ceiling {simulated:.3f}, formula {ranking_ceiling(1 / 1.25):.3f}")
+    typicality = human_typicality_ceiling()
+    assert set(typicality) == set(EXPECTED_PAIRS), f"typicality ceiling categories wrong: {sorted(typicality)}"
+    for category, row in typicality.items():
+        if not 0.5 < row["halves"] < row["ceiling"] < 1:
+            failures.append(f"{category} typicality ceiling {row['ceiling']:.3f}, halves {row['halves']:.3f}")
     return (f"{len(pairs)} pairs, reliabilities and ceilings "
             + ", ".join(f"{c} {reliability[c]:.3f} / {ceiling[c]:.3f}" for c in sorted(ceiling)))
 

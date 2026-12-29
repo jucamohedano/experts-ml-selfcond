@@ -111,14 +111,15 @@ def draw_regression(ax, x, y, fit: bool = True, scatter: bool = True, size: floa
     return [Line2D([], [], color=CORRELATION_COLORS["line"], linewidth=linewidth, label="Least-squares line")]
 
 
-def legend_below(axes, handles, labels, ncol: int, pad: float = 4, **kwargs):
-    """Unframed figure legend centred under the given axes, below their lowest tick or axis label."""
+def legend_below(axes, handles, labels, ncol: int, pad: float = 4, under=None, **kwargs):
+    """Unframed figure legend below the lowest tick or axis label of the given axes, centred under them or under one."""
     axes = list(axes) if isinstance(axes, (list, tuple, np.ndarray)) else [axes]
     fig = axes[0].figure
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     bottom = min(axis.get_tightbbox(renderer).y0 for axis in axes) - pad * fig.dpi / 72
-    centre = (min(axis.get_position().x0 for axis in axes) + max(axis.get_position().x1 for axis in axes)) / 2
+    spanned = axes if under is None else [under]
+    centre = (min(axis.get_position().x0 for axis in spanned) + max(axis.get_position().x1 for axis in spanned)) / 2
     return fig.legend(handles, labels, loc="upper center", ncol=ncol, frameon=False,
                       bbox_to_anchor=(centre, fig.transFigure.inverted().transform((0, bottom))[1]),
                       bbox_transform=fig.transFigure, **kwargs)

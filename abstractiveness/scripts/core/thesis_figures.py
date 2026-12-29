@@ -1,9 +1,10 @@
 """
 The Chapter 3 figures redrawn from the CSVs of the two reference trees, with the ranges both models share, into
 each tree and into one folder per model named as in the thesis source, and the Chapter 4 figures into the same
-folder: the tree comparison, the added-value figure and every cell of Studies A and B under one profile metric per
-group, both on ranges the two models share, the depth-resolved overlap, the category decoding and its depth patterns,
-and the same-token table of the intact and context-only runs.
+folder: the profile similarity matrix, the tree comparison, the link graphs, the added-value figure and every cell of
+Studies A and B under one profile metric per group, both on ranges the two models share, with the masked sentences on
+the pairs both runs have, the agreement with the ratings per category, the depth-resolved overlap, the category
+decoding and its depth patterns, and the same-token table of the intact and context-only runs.
 
 Used by hand after the reference trees are regenerated, it reads no expert data. The trees of Chapter 4 are rebuilt
 from the stored similarity matrices and must reproduce the stored cluster assignment.
@@ -27,15 +28,17 @@ from scipy.spatial.distance import squareform
 from sklearn.metrics import adjusted_rand_score
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from core.human_similarity_ratings import mean_typicality_ceiling
 from modules.module_1_expert_distribution import (plot_category_entropy_gearys, plot_cumulative_layer_distribution,
                                                   plot_cumulative_layer_distribution_sorted,
                                                   plot_sublayer_auc_vs_share)
 from modules.module_2_similarities import (HUMAN_PLOT_SUBJECTS, WEIGHTED_MEAN, plot_category_mean_matrix,
                                            plot_human_similarity_decomposition, plot_human_vs_expert,
-                                           plot_text_baseline)
+                                           plot_profile_matrix, plot_text_baseline)
 from modules.module_5_typicality_prediction import (CLUSTER_CUT_K, COUNT_MATCHED_SPACE, EXPERT_SET_SPACE,
-                                                    CHANCE_ACCURACY, plot_added_value, plot_category_decoding,
-                                                    plot_decoding_patterns, plot_overlap_by_depth,
+                                                    CHANCE_ACCURACY, common_pair_cells, per_category_agreement,
+                                                    plot_added_value, plot_category_decoding, plot_decoding_patterns,
+                                                    plot_link_graph, plot_overlap_by_depth, plot_per_category_agreement,
                                                     plot_selected_metric_comparison, plot_tree_comparison)
 from utils.plotting import PRINT_WIDTH, build_category_color_map
 
@@ -52,9 +55,12 @@ FIGURES = [f"{DISTRIBUTION}/mean_expert_layer_distribution_cumulative_by_block.p
            f"{HUMAN}/human_similarity_decomposition.png", f"{HUMAN}/human_similarity_text_baseline.png"]
 MODULE5 = "5_typicality_prediction"
 DENDROGRAMS = f"{MODULE5}/5.3_concept_structure/dendrograms"
+LINKGRAPHS = f"{MODULE5}/5.3_concept_structure/linkgraphs"
+PROFILE_MATRIX = "2_similarities/layer_profile_measures/heatmaps/layer_profile_js_divergence_matrix.csv"
 DEPTH = f"{MODULE5}/5.4_depth_resolved_overlap"
 DECODING = f"{MODULE5}/5.5_category_decoding"
-PAIR_PARTIALS = f"{MODULE5}/5.2_pair_similarity/pair_similarity_partials.csv"
+PAIRS = f"{MODULE5}/5.2_pair_similarity"
+PAIR_PARTIALS = f"{PAIRS}/pair_similarity_partials.csv"
 SPACE_NAMES = {EXPERT_SET_SPACE: "Jaccard index", "js_divergence": "Jensen-Shannon divergence", "js_distance":
                "Jensen-Shannon distance", "hellinger": "Hellinger", "profile_jaccard": "Weighted Jaccard index",
                "cosine": "Cosine", "pearson": "Pearson", "spearman": "Spearman", "wasserstein": "Wasserstein"}
@@ -112,6 +118,25 @@ def tree_comparison_figures(trees: dict, figures: pathlib.Path) -> None:
                              [out / "concept_tree_comparison.png", out / "concept_tree_comparison.pdf"])
 
 
+def matrix_and_graph_figures(trees: dict, figures: pathlib.Path) -> None:
+    """Each model's profile similarity matrix, on one color range for both, and its link graphs of expert sets and
+    profiles."""
+    matrices = {model: pd.read_csv(tree / PROFILE_MATRIX, index_col=0) for model, tree in trees.items()}
+    vmin = 5 * math.floor(min(np.percentile(matrix, 1) for matrix in matrices.values()) / 5)
+    for model, tree in trees.items():
+        out = figures / model
+        out.mkdir(parents=True, exist_ok=True)
+        assignment = pd.read_csv(
+            tree / DENDROGRAMS / EXPERT_SET_SPACE / f"word_cluster_assignment_k{CLUSTER_CUT_K}.csv"
+        )
+        category_of = assignment.dropna(subset=["category"]).set_index("concept").category.to_dict()
+        plot_profile_matrix(matrices[model], category_of, out / "profile_similarity_matrix.png", vmin)
+        colors = build_category_color_map(assignment.category)
+        for space, name in ((EXPERT_SET_SPACE, "expert_sets"), ("js_divergence", "depth_profiles")):
+            plot_link_graph(pd.read_csv(tree / LINKGRAPHS / space / "concept_graph_edges.csv"), category_of, colors,
+                            out / f"link_graph_{name}.png")
+
+
 def chapter_4_trees(trees: dict) -> dict:
     """The trees whose module 5 outputs include the added-value table, with a warning for every other one."""
     ready = {}
@@ -149,14 +174,43 @@ def added_value_figures(trees: dict, figures: pathlib.Path) -> None:
             plot_added_value(summary, deltas, out / f"added_value.{suffix}", print_width=PRINT_WIDTH["half"], xlims=xlims)
 
 
+def context_only_tree(tree: pathlib.Path) -> pathlib.Path:
+    """The tree of the same run on the masked sentences."""
+    return tree.parent.with_name(f"{tree.parent.name}_context_only") / tree.name
+
+
+def common_pair_tables(trees: dict, figures: pathlib.Path) -> dict:
+    """Each model's cells on the pairs that its intact and masked runs share, also written beside its figures."""
+    tables = {}
+    for model, tree in trees.items():
+        paths = [root / PAIRS / "pair_similarity_table.csv" for root in (tree, context_only_tree(tree))]
+        if all(path.exists() for path in paths):
+            tables[model] = common_pair_cells(*map(pd.read_csv, paths))
+            (figures / model).mkdir(parents=True, exist_ok=True)
+            tables[model].to_csv(figures / model / "common_pair_cells.csv", index=False)
+        else:
+            print(f"WARNING {model}: no masked pair table, the figure keeps three panels")
+    return tables
+
+
 def selected_metric_figures(trees: dict, figures: pathlib.Path) -> None:
-    """Each model's cells under one metric per group at full width, every study on the x range both models share."""
+    """Each model's cells under one metric per group at full width, every study on the x range both models share, with
+    the masked sentences on the common pairs. The legend is drawn once, under the last model, since the figures are
+    printed one above the other."""
     tables = {model: pd.read_csv(tree / MODULE5 / "selected_metric_comparison.csv") for model, tree in trees.items()
               if (tree / MODULE5 / "selected_metric_comparison.csv").exists()}
+    common = common_pair_tables({model: trees[model] for model in tables}, figures)
+    typicality = mean_typicality_ceiling()
+    ceilings = {
+        model: {"A": typicality, "B": float(pd.read_csv(trees[model] / PAIRS / "pair_similarity_comparison.csv").noise_ceiling_mean.iloc[0])}
+        for model in tables
+    }
     xlims = {}
     for study in ("A", "B"):
         values = np.concatenate([table.loc[table.study == study, "value"].to_numpy() for table in tables.values()]
-                                + [np.array([CHANCE_ACCURACY] if study == "A" else [])])
+                                + [np.array([CHANCE_ACCURACY if study == "A" else 0,
+                                             *(ceiling[study] for ceiling in ceilings.values())])]
+                                + ([] if study == "A" else [table.value for table in common.values()]))
         if np.isfinite(values).any():
             xlims[study] = shared_range(values)
     print(f"Selected metrics, shared ranges: {xlims}")
@@ -165,7 +219,21 @@ def selected_metric_figures(trees: dict, figures: pathlib.Path) -> None:
         out.mkdir(parents=True, exist_ok=True)
         for suffix in ("png", "pdf"):
             plot_selected_metric_comparison(table, out / f"selected_metric_comparison.{suffix}",
-                                            print_width=PRINT_WIDTH["full"], xlims=xlims)
+                                            print_width=PRINT_WIDTH["full"], xlims=xlims, ceilings=ceilings[model],
+                                            common_pairs=common.get(model), legend=model == list(tables)[-1])
+
+
+def per_category_figures(trees: dict, figures: pathlib.Path) -> None:
+    """Each model's agreement with the ratings per category at half width, both models on the same range."""
+    for model, tree in trees.items():
+        out = figures / model
+        out.mkdir(parents=True, exist_ok=True)
+        table = per_category_agreement(pd.read_csv(tree / PAIRS / "pair_similarity_per_category.csv"),
+                                       pd.read_csv(tree / PAIRS / "pair_similarity_table.csv"))
+        for suffix in ("png", "pdf"):
+            plot_per_category_agreement(
+                table, out / f"per_category_agreement.{suffix}", print_width=PRINT_WIDTH["half"]
+            )
 
 
 def depth_figures(trees: dict, figures: pathlib.Path) -> None:
@@ -214,8 +282,7 @@ def token_control_table(trees: dict, figures: pathlib.Path) -> None:
     """The same-token summary of each model's intact and context-only v3 runs, in one table."""
     frames = []
     for model, tree in trees.items():
-        context_only = tree.parent.with_name(f"{tree.parent.name}_context_only") / tree.name
-        for run, root in (("intact", tree), ("context_only", context_only)):
+        for run, root in (("intact", tree), ("context_only", context_only_tree(tree))):
             path = root / DEPTH / "same_token_summary.csv"
             if path.exists():
                 frames.append(pd.read_csv(path).assign(model=model, run=run))
@@ -239,9 +306,11 @@ def main() -> None:
     figures = RESULTS / FIGURE_DIRS[args.dataset]
     if args.chapter != 3:
         tree_comparison_figures(trees, figures)
+        matrix_and_graph_figures(trees, figures)
         ready = chapter_4_trees(trees)
         added_value_figures(ready, figures)
         selected_metric_figures(ready, figures)
+        per_category_figures(ready, figures)
         depth_figures(ready, figures)
         decoding_figures(trees, figures)
         token_control_table(trees, figures)
