@@ -14,6 +14,7 @@ from core.correlation_reporting import pop_coverage_skips
 from modules import (module_1_expert_distribution, module_2_similarities, module_3_dual_category_jsd,
                      module_5_typicality_prediction)
 from modules.module_4_embedding_rsa import execute_module_4_embedding_rsa
+from modules.module_6_written_form_units import execute_module_6_written_form_units
 
 np.random.seed(42)
 
@@ -27,9 +28,10 @@ DETAILED_AP_THRESHOLDS = {0.5, 0.6, 0.7}
 
 # Output folder of every module.
 MODULE_DIRS = {1: "1_expert_distribution", 2: "2_similarities", 3: "3_dual_category_jsd",
-               4: "4_embedding_rsa", 5: "5_typicality_prediction"}
+               4: "4_embedding_rsa", 5: "5_typicality_prediction", 6: "6_written_form_units"}
 
 # Which modules to run. Narrow it while iterating, e.g. {2}, and restore it before a real sweep.
+# Module 6 reads the responses to the form_probe dataset and runs on request, --modules 6.
 ENABLED_MODULES = {1, 2, 3, 4, 5}
 
 # Sublayer scopes of modules 2 and 3 compute only their sublayer_comparison rows. True writes
@@ -72,6 +74,8 @@ root_logger.addHandler(console_handler)
 #   probing_sentences_dir : generated sentence dataset under assets/ (one <concept>.json per
 #                        concept in its custom/ folder), read by module 2's text baseline.
 #                        None skips the baseline.
+#   form_probe_responses_subdir : folder under responses/ with the responses to the form_probe
+#                        dataset, read by module 6 alone.
 #   embedding_cache_file : concept embedding cache under assets/, consumed by module 4.
 #                        Built from the response pkls on the first run with module 4
 #                        enabled, then reused, see core/embedding_cache.py.
@@ -142,6 +146,7 @@ MODEL_CONFIGS = {
         "layer_mapping_file": "layer_mapping_Qwen3_1-7B.csv",
         "typicality_column": "typicality_HSJ_pairwise",
         "output_subdir": "research_plots_qwen_base_richie_hsj_v3",
+        "form_probe_responses_subdir": "Qwen3_1.7Base_abstractiveness_Richie_HSJ_responses_form_probe",
         "sublayer_filter": "mlp.gate_proj",
         "frequency_corpus": "fineweb",
         "probing_sentences_dir": "Qwen3-30B-A3B-Instruct-2507_abstractiveness_Richie_HSJ_cot_v3",
@@ -155,6 +160,7 @@ MODEL_CONFIGS = {
         "layer_mapping_file": "layer_mapping_GPT2.csv",
         "typicality_column": "typicality_HSJ_pairwise",
         "output_subdir": "research_plots_gpt2_richie_hsj_v3",
+        "form_probe_responses_subdir": "GPT2_abstractiveness_Richie_HSJ_responses_form_probe",
         "sublayer_filter": "mlp.c_fc",
         "frequency_corpus": "openwebtext",
         "probing_sentences_dir": "Qwen3-30B-A3B-Instruct-2507_abstractiveness_Richie_HSJ_cot_v3",
@@ -204,12 +210,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run the abstractiveness analysis for one model configuration.")
     parser.add_argument("--config", default=ACTIVE_CONFIG, choices=sorted(MODEL_CONFIGS),
                         help=f"key of MODEL_CONFIGS to run (default {ACTIVE_CONFIG})")
-    parser.add_argument("--modules", nargs="+", type=int, choices=range(1, 6), metavar="N",
+    parser.add_argument("--modules", nargs="+", type=int, choices=sorted(MODULE_DIRS), metavar="N",
                         help=f"modules to run, overriding ENABLED_MODULES (default {sorted(ENABLED_MODULES)})")
     parser.add_argument("--ap", nargs="+", type=float, metavar="T",
                         help=f"AP thresholds to run, a subset of the sweep (default {AP_THRESHOLDS})")
     parser.add_argument("--sections", nargs="+", metavar="S",
-                        help="module 1 sections to run, e.g. 1.2 (default every section)")
+                        help="sections of module 1 (default all) or 6 (default 6.1, the others run the model) to run, "
+                             "e.g. 1.2")
     args = parser.parse_args()
     ACTIVE_CONFIG = args.config
     if args.modules:
@@ -264,7 +271,7 @@ if __name__ == "__main__":
 
         # Each module folder holds its whole-model analysis directly, plus a
         # sublayers/<rank>_<name>/ subfolder per sublayer.
-        module_dirs = {module: out_path / folder for module, folder in MODULE_DIRS.items()}
+        module_dirs = {module: out_path / folder for module, folder in MODULE_DIRS.items() if module in ENABLED_MODULES}
         for d in module_dirs.values():
             d.mkdir(parents=True, exist_ok=True)
 
@@ -341,6 +348,14 @@ if __name__ == "__main__":
                     sublayer_filter=cfg.get("sublayer_filter"),
                     full_expert_df=formatted_expert_allocation_df,
                     sublayer_rank=rank_by_sublayer, sweep_sublayers=detailed)
+
+            if 6 in ENABLED_MODULES:
+                probe_subdir = cfg.get("form_probe_responses_subdir")
+                execute_module_6_written_form_units(
+                    formatted_expert_allocation_df, concept_metadata, module_dirs[6],
+                    REPO_ROOT / "responses" / probe_subdir if probe_subdir else None, MODEL, ap, global_layer_mapping,
+                    ARCHITECTURE, cfg["frequency_corpus"], RESPONSES_DIR, PROBING_SENTENCES_DIR,
+                    set(args.sections) if args.sections else None)
 
             log.info(f"  All analysis outputs cleanly structured in {out_path}")
         else:

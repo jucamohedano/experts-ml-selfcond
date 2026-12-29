@@ -1,7 +1,7 @@
 """
 Loading expert rows and mapping raw layer names onto one indexed layer axis.
 
-Used by the executor, module 4 and the embedding cache builder.
+Used by the executor, modules 4 and 6 and the embedding cache builder.
 
 Explanations: documentation/module_1_expert_distribution.md, section 1.1.
 """
@@ -23,6 +23,11 @@ def load_experts_data(root, model, threshold) -> pd.DataFrame:
         experts = experts_data[experts_data["ap"] >= threshold].copy()
         all_rows.append(experts)
     return pd.concat(all_rows, ignore_index=True) if all_rows else pd.DataFrame()
+
+
+def load_unit_scores(root, model, concept: str) -> pd.DataFrame:
+    """Every unit of one concept, below the threshold too, with its AP and its responses to the positive sentences."""
+    return pd.read_csv(next((pathlib.Path(root) / model).glob("**/custom")) / concept / "expertise" / "expertise.csv")
 
 
 # Per-architecture rules turning raw layer strings into sequential layer indices.

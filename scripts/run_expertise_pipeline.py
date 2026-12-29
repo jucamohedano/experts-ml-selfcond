@@ -3,7 +3,7 @@ Run the expertise pipeline (compute_responses → compute_expertise) for the sel
 model directly on a remote GPU server — no Modal, no cloud function boilerplate.
 
 Select the model by commenting/uncommenting exactly one MODEL block below, and the
-dataset (the prompt v3 sentences or their context-only copy) the same way. Only the
+dataset (the prompt v3 sentences, their context-only copy or the form probe) the same way. Only the
 essential path/model arguments are passed, so everything else (batch size, device,
 sequence length, ...) comes from the defaults set in compute_responses.py and
 compute_expertise.py. Run from anywhere on the server:
@@ -41,6 +41,10 @@ RUN   = "Qwen3_1.7Base_abstractiveness_Richie_HSJ_responses"
 # `python -m core.data_preparation.build_context_only_dataset` from abstractiveness/scripts/.
 DATASET, SUFFIX = "Qwen3-30B-A3B-Instruct-2507_abstractiveness_Richie_HSJ_cot_v3", "_v3"
 # DATASET, SUFFIX = "Qwen3-30B-A3B-Instruct-2507_abstractiveness_Richie_HSJ_cot_v3_context_only", "_v3_context_only"
+# The written-form probe words of module 6, one folder per model, built by
+# `python -m core.data_preparation.build_form_probe_dataset`. Use the line of the model selected above.
+# DATASET, SUFFIX = "form_probe_qwen3", "_form_probe"
+# DATASET, SUFFIX = "form_probe_gpt2", "_form_probe"
 
 # Always a fresh folder: compute_responses skips concepts whose responses look complete.
 DATA_PATH      = str(REPO_ROOT / "abstractiveness" / "assets" / DATASET)
